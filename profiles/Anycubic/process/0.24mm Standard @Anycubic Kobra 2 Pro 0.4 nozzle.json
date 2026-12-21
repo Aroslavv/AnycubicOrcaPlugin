@@ -1,0 +1,17 @@
+{
+	"type": "process",
+	"name": "0.24mm Standard @Anycubic Kobra 2 Pro 0.4 nozzle",
+	"inherits": "0.20mm Standard @Anycubic Kobra 2 Pro 0.4 nozzle",
+	"from": "system",
+	"setting_id": "xel1roIej1QLZTHl",
+	"instantiation": "true",
+	"print_settings_id": "0.24mm Standard @Anycubic Kobra 2 Pro 0.4 nozzle",
+	"layer_height": "0.24",
+	"filename_format": "{timestamp}-{if plate_name==\"\" then input_filename_base+\"_plate\" else plate_name endif}{\"(\"+plate_number+\")\"}_{filament_type[initial_tool]}_{layer_height}_{print_time}.gcode",
+	"compatible_printers": [
+		"Anycubic Kobra 2 Pro 0.4 nozzle"
+	],
+	"initial_layer_print_height": "0.28",
+	"outer_wall_speed": "110",
+	"overhang_1_4_speed": "50"
+}

@@ -1,0 +1,30 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA+ @Anycubic Kobra 2 Pro 0.4 nozzle",
+	"inherits": "Anycubic PLA @Anycubic Kobra 2 Pro 0.4 nozzle",
+	"from": "system",
+	"setting_id": "ZF9sEkNKmd73jBI8",
+	"filament_id": "OFnmp6rt",
+	"instantiation": "true",
+	"filament_vendor": [
+		"Anycubic"
+	],
+	"filament_settings_id": [
+		"Anycubic PLA+ @Anycubic Kobra 2 Pro 0.4 nozzle"
+	],
+	"filament_type": [
+		"PLA"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"filament_max_volumetric_speed": [
+		"15"
+	],
+	"nozzle_temperature": [
+		"200"
+	],
+	"compatible_printers": [
+		"Anycubic Kobra 2 Pro 0.4 nozzle"
+	]
+}

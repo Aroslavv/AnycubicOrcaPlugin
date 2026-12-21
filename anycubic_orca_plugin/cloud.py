@@ -1,0 +1,1646 @@
+#!/usr/bin/env python3
+"""
+Open-source Anycubic Cloud API client for OrcaSlicer.
+
+Implements the Anycubic Cloud Workbench REST API (v2/v3/v5) observed in
+AnycubicSlicerNext 2.0.0.7 (cloud_profile.ini / cloud_sdk_cpp.dll) without
+redistributing any proprietary binaries, private keys, or certificates.
+
+Supported regions:
+  - en (Overseas): https://cloud-universe.anycubic.com/p/p/workbench/api
+  - cn (Mainland): https://cloud-platform.anycubicloud.com/p/p/workbench/api
+
+Authentication uses the browser OAuth flow: the acnext:// callback is delivered
+to OrcaSlicer by the URI handler registered by the installer, and the OAuth
+code is exchanged for an Anycubic Cloud session token (XX-Token). Credentials
+are never logged or exported with slicer profiles.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import random
+import string
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+
+_CLOUD_LOG_LOCK = threading.Lock()
+_CLOUD_LOG_RING: deque[str] = deque(maxlen=120)
+_CLOUD_LOG_LISTENERS: List[Callable[[str], None]] = []
+
+
+def mask_secret(val: str) -> str:
+    """Return a non-sensitive diagnostic summary (length + head/tail) of a code or token."""
+    s = str(val or "")
+    if not s:
+        return "<empty>"
+    if len(s) <= 8:
+        return f"<len={len(s)}>"
+    return f"<len={len(s)} {s[:4]}...{s[-2:]}>"
+
+
+def cloud_log(message: str) -> str:
+    """Append a timestamped diagnostic line to memory ring buffer and sys.stderr (Orca python_*.log)."""
+    line = f"[{time.strftime('%H:%M:%S')}] {message}"
+    with _CLOUD_LOG_LOCK:
+        _CLOUD_LOG_RING.append(line)
+        listeners = list(_CLOUD_LOG_LISTENERS)
+    try:
+        print(f"[AnycubicCloud] {line}", file=sys.stderr, flush=True)
+    except Exception:
+        pass
+    for cb in listeners:
+        try:
+            cb(line)
+        except Exception:
+            pass
+    return line
+
+
+def get_cloud_logs() -> List[str]:
+    with _CLOUD_LOG_LOCK:
+        return list(_CLOUD_LOG_RING)
+
+
+def clear_cloud_logs() -> None:
+    with _CLOUD_LOG_LOCK:
+        _CLOUD_LOG_RING.clear()
+
+
+def add_cloud_log_listener(cb: Callable[[str], None]) -> None:
+    with _CLOUD_LOG_LOCK:
+        if cb not in _CLOUD_LOG_LISTENERS:
+            _CLOUD_LOG_LISTENERS.append(cb)
+
+
+def remove_cloud_log_listener(cb: Callable[[str], None]) -> None:
+    with _CLOUD_LOG_LOCK:
+        if cb in _CLOUD_LOG_LISTENERS:
+            _CLOUD_LOG_LISTENERS.remove(cb)
+
+
+CLOUD_API_BASES = {
+    "en": "https://cloud-universe.anycubic.com/p/p/workbench/api",
+    "cn": "https://cloud-platform.anycubicloud.com/p/p/workbench/api",
+}
+
+CLOUD_STORAGE_HOSTS = [
+    "https://workbentch.s3.us-east-2.amazonaws.com",
+    "https://anycubic-1307326732.cos.ap-guangzhou.myqcloud.com",
+]
+
+CASDOOR_AUTH_URL = "https://uc.makeronline.com/login/oauth/authorize"
+CASDOOR_CLIENT_ID = "b269a3136d26ac6488bb"
+CASDOOR_SCHEMES = {
+    "en": "acnext",
+    "cn": "acnextcn",
+}
+
+OAUTH_CALLBACK_HOST = "127.0.0.1"
+OAUTH_CALLBACK_PORT = 18923
+CAMERA_SNAPSHOT_HOST = "127.0.0.1"
+CAMERA_SNAPSHOT_PORT = 18924
+
+PUBLIC_APP_ID = "f9b3528877c94d5c9c5af32245db46ef"
+PUBLIC_APP_SECRET = "0cf75926606049a3937f56b0373b99fb"
+DEFAULT_API_VERSION = "V3.0.0"
+DEFAULT_CLIENT_VERSION = "2.0.0.7"
+DEFAULT_USER_AGENT = f"AnycubicSlicerNext/{DEFAULT_CLIENT_VERSION}"
+DEFAULT_OAUTH_STATE = "ac_slicer_next"
+
+
+def browser_launcher_executable() -> str:
+    """Return the platform executable used to open a URL in the user's default browser."""
+    if sys.platform == "win32":
+        win_dir = os.environ.get("SystemRoot") or r"C:\Windows"
+        return os.path.join(win_dir, "System32", "rundll32.exe")
+    if sys.platform == "darwin":
+        return "/usr/bin/open"
+    return "xdg-open"
+
+
+def open_url_in_browser(url: str) -> None:
+    """Open an http(s) URL in the user's default system browser."""
+    clean = (url or "").strip()
+    if not (clean.startswith("https://") or clean.startswith("http://")):
+        raise ValueError("Only http(s) URLs may be opened in the browser")
+    exe = browser_launcher_executable()
+    if sys.platform == "win32":
+        # Quote executable so OrcaSlicer's PluginAuditManager grants the executable once
+        # instead of prompting for every unique command line.
+        subprocess.Popen(f'"{exe}" url.dll,FileProtocolHandler "{clean}"', executable=exe)
+    else:
+        subprocess.Popen([exe, clean], executable=exe)
+
+
+class OAuthCallbackServer:
+    """Short-lived loopback HTTP server on 127.0.0.1:18923 receiving acnext:// OAuth callbacks."""
+
+    def __init__(
+        self,
+        expected_state: str,
+        on_code: Callable[[str], None],
+        on_timeout: Optional[Callable[[], None]] = None,
+        host: str = OAUTH_CALLBACK_HOST,
+        port: int = OAUTH_CALLBACK_PORT,
+        timeout_sec: float = 180.0,
+    ) -> None:
+        self.expected_state = expected_state
+        self.on_code = on_code
+        self.on_timeout = on_timeout
+        self.host = host
+        self.port = int(port)
+        self.timeout_sec = float(timeout_sec)
+        self._stop = threading.Event()
+        self._handled = threading.Event()
+        self._httpd: Optional[http.server.HTTPServer] = None
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> int:
+        parent = self
+
+        class _ReuseHTTPServer(http.server.HTTPServer):
+            allow_reuse_address = True
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def _process_raw_url(self, raw_url: str) -> None:
+                info = extract_oauth_payload(raw_url)
+                access_token = info["access_token"]
+                code = info["code"]
+                got_state = info["state"]
+                cloud_log(
+                    f"OAuth callback received: scheme={info['scheme']!r} host={info['host']!r} "
+                    f"path={info['path']!r} q_keys={info['q_keys']} f_keys={info['f_keys']} "
+                    f"access_token={mask_secret(access_token)} code={mask_secret(code)} "
+                    f"state={got_state!r} expected_state={parent.expected_state!r}"
+                )
+                # Verify state if present in the callback URL
+                if parent.expected_state and got_state:
+                    if got_state != parent.expected_state:
+                        cloud_log(f"OAuth callback rejected: state mismatch ({got_state!r} != {parent.expected_state!r})")
+                        self.send_response(400)
+                        self.end_headers()
+                        self.wfile.write(b"OAuth state mismatch")
+                        return
+
+                if not access_token and not code:
+                    cloud_log("OAuth callback rejected: missing access_token and code parameters")
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(b"Missing OAuth token or code")
+                    return
+
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"OK")
+
+                if not parent._handled.is_set():
+                    parent._handled.set()
+                    parent._stop.set()
+                    threading.Thread(target=parent.on_code, args=(raw_url,), daemon=True).start()
+                else:
+                    cloud_log("OAuth callback ignored: duplicate callback after first capture")
+
+            def do_GET(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/health":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"WAITING")
+                    return
+                qs = urllib.parse.parse_qs(parsed.query)
+                raw = (qs.get("url") or [""])[0] or self.path
+                self._process_raw_url(raw)
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(min(max(length, 0), 16384)).decode("utf-8", errors="replace").strip()
+                raw = body
+                if body.startswith("{"):
+                    try:
+                        raw = str(json.loads(body).get("url") or body)
+                    except Exception:
+                        pass
+                self._process_raw_url(raw)
+
+        self._httpd = _ReuseHTTPServer((self.host, self.port), _Handler)
+        self._httpd.timeout = 0.5
+        actual_port = int(self._httpd.server_address[1])
+        self._thread = threading.Thread(target=self._serve, name="anycubic-oauth-cb", daemon=True)
+        self._thread.start()
+        return actual_port
+
+    def _serve(self) -> None:
+        deadline = time.monotonic() + self.timeout_sec
+        try:
+            while not self._stop.is_set() and time.monotonic() < deadline:
+                if self._httpd is not None:
+                    self._httpd.handle_request()
+        finally:
+            self._close_socket()
+            if not self._handled.is_set() and not self._stop.is_set() and self.on_timeout:
+                try:
+                    self.on_timeout()
+                except Exception:
+                    pass
+
+    def _close_socket(self) -> None:
+        srv = self._httpd
+        self._httpd = None
+        if srv is not None:
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._close_socket()
+
+
+def build_oauth_login_url(
+    region: str = "en",
+    state: Optional[str] = None,
+    response_type: str = "code",
+) -> str:
+    """Build the official Anycubic/Makeronline Casdoor OAuth login URL matching AnycubicSlicerNext."""
+    reg = "cn" if str(region).strip().lower() == "cn" else "en"
+    scheme = CASDOOR_SCHEMES[reg]
+    st = state if state is not None else DEFAULT_OAUTH_STATE
+    lang = "zh" if reg == "cn" else "en"
+    rt = (response_type or "code").strip()
+    return (
+        f"{CASDOOR_AUTH_URL}"
+        f"?client_id={urllib.parse.quote(CASDOOR_CLIENT_ID, safe='')}"
+        f"&response_type={urllib.parse.quote(rt, safe='')}"
+        f"&redirect_uri={scheme}://login"
+        f"&scope=read"
+        f"&state={urllib.parse.quote(st, safe='_-.')}"
+        f"&lang={lang}"
+    )
+
+
+def extract_oauth_payload(raw_input: str) -> Dict[str, Any]:
+    """Extract access_token, id_token, code, and state from an acnext:// callback URL or query/fragment."""
+    text = (raw_input or "").strip()
+    out: Dict[str, Any] = {
+        "scheme": "",
+        "host": "",
+        "path": "",
+        "q_keys": [],
+        "f_keys": [],
+        "access_token": "",
+        "id_token": "",
+        "code": "",
+        "state": "",
+    }
+    if not text:
+        return out
+    if "://" in text or "?" in text or "#" in text or "=" in text:
+        url_str = text if "://" in text else f"acnext://login?{text.lstrip('?#')}"
+        parsed = urllib.parse.urlparse(url_str)
+        qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        fs = urllib.parse.parse_qs(parsed.fragment.lstrip("?/"), keep_blank_values=True)
+        out["scheme"] = parsed.scheme
+        out["host"] = parsed.netloc
+        out["path"] = parsed.path
+        out["q_keys"] = sorted(qs.keys())
+        out["f_keys"] = sorted(fs.keys())
+
+        def _pick(key: str) -> str:
+            for bag in (fs, qs):
+                vals = bag.get(key)
+                if vals and vals[0].strip():
+                    return vals[0].strip().rstrip("/")
+            return ""
+
+        out["access_token"] = _pick("access_token")
+        out["id_token"] = _pick("id_token")
+        out["code"] = _pick("code")
+        out["state"] = _pick("state")
+        return out
+
+    # Raw string without URL syntax: JWTs have 2 dots -> treat as access_token, otherwise code
+    clean = text.rstrip("/")
+    if clean.count(".") == 2 and len(clean) > 40:
+        out["access_token"] = clean
+    else:
+        out["code"] = clean
+    return out
+
+
+def extract_oauth_code(raw_input: str) -> str:
+    """Extract an OAuth authorization code from an acnext:// redirect URL, query string, or raw code."""
+    return extract_oauth_payload(raw_input)["code"]
+
+
+def extract_cloud_file_id(file_record: Any) -> Any:
+    """Extract numeric/string file_id from Anycubic Cloud /v2/profile/newUploadFile response."""
+    if isinstance(file_record, (int, str)) and str(file_record).strip():
+        return file_record
+    if isinstance(file_record, dict):
+        for key in ("id", "file_id", "fileId", "gcode_id"):
+            val = file_record.get(key)
+            if val is not None and str(val).strip():
+                return val
+        nested = file_record.get("data") or file_record.get("file")
+        if nested is not None:
+            return extract_cloud_file_id(nested)
+    return None
+
+
+class AnycubicCloudError(RuntimeError):
+    """Raised when an Anycubic Cloud API call fails."""
+
+    def __init__(self, message: str, code: Optional[int] = None, status: Optional[int] = None):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+class AnycubicCloudClient:
+    """Minimal, dependency-free REST client for Anycubic Cloud Workbench."""
+
+    def __init__(
+        self,
+        token: str = "",
+        region: str = "en",
+        timeout: float = 15.0,
+        client_version: str = DEFAULT_CLIENT_VERSION,
+        api_version: str = DEFAULT_API_VERSION,
+        base_url: Optional[str] = None,
+    ) -> None:
+        self.token = (token or "").strip()
+        self.region = "cn" if str(region).strip().lower() == "cn" else "en"
+        self.base_url = (base_url or CLOUD_API_BASES[self.region]).rstrip("/")
+        self.timeout = float(timeout)
+        self.client_version = client_version
+        self.api_version = api_version
+
+    def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        nonce = "".join(random.choices(string.ascii_lowercase + string.digits, k=32))
+        ts = str(int(time.time() * 1000))
+        sig_raw = f"{PUBLIC_APP_ID}{ts}{self.api_version}{PUBLIC_APP_SECRET}{nonce}{PUBLIC_APP_ID}"
+        signature = hashlib.md5(sig_raw.encode("utf-8")).hexdigest().lower()
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": f"AnycubicSlicerNext/{self.client_version}",
+            "XX-Device-Type": "pcf",
+            "XX-Version": self.api_version,
+            "XX-IS-CN": "1" if self.region == "cn" else "0",
+            "XX-LANGUAGE": "zh-CN" if self.region == "cn" else "en-US",
+            "XX-Nonce": nonce,
+            "XX-Timestamp": ts,
+            "XX-Signature": signature,
+        }
+        if self.token:
+            headers["XX-Token"] = self.token
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def request(
+        self,
+        method: str,
+        endpoint: str,
+        payload: Optional[Dict[str, Any]] = None,
+        query: Optional[Dict[str, Any]] = None,
+        require_token: bool = True,
+    ) -> Any:
+        if require_token and not self.token:
+            raise AnycubicCloudError("Anycubic Cloud token is not configured")
+
+        path = endpoint if endpoint.startswith("/") else f"/{endpoint}"
+        url = f"{self.base_url}{path}"
+        if query:
+            qs = urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
+            if qs:
+                url = f"{url}?{qs}"
+
+        method_upper = method.upper()
+        body_bytes: Optional[bytes] = None
+        if payload is not None:
+            body_bytes = json.dumps(payload).encode("utf-8")
+        elif method_upper in ("POST", "PUT"):
+            body_bytes = b""
+
+        hdrs = self._headers()
+        safe_q = {k: (mask_secret(str(v)) if k.lower() in ("code", "token", "access_token") else v) for k, v in (query or {}).items()}
+        cloud_log(
+            f"HTTP {method_upper} {self.base_url}{path} query={safe_q} "
+            f"region={self.region} XX-Device-Type={hdrs.get('XX-Device-Type')} "
+            f"XX-Version={hdrs.get('XX-Version')} XX-IS-CN={hdrs.get('XX-IS-CN')} "
+            f"has_token={bool(self.token)}"
+        )
+
+        req = urllib.request.Request(
+            url,
+            data=body_bytes,
+            headers=hdrs,
+            method=method_upper,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                status = getattr(resp, "status", 200)
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            cloud_log(f"HTTP ERROR {exc.code} on {path}: {err_body[:240]}")
+            raise AnycubicCloudError(
+                f"HTTP {exc.code} calling {path}: {err_body[:300]}",
+                status=exc.code,
+            ) from exc
+        except PermissionError as exc:
+            cloud_log(f"PERMISSION ERROR on {url}: {exc}")
+            raise AnycubicCloudError(
+                f"OrcaSlicer blocked network access to {url}. Approve the permission prompt and retry: {exc}"
+            ) from exc
+        except Exception as exc:
+            cloud_log(f"NETWORK ERROR on {path}: {exc}")
+            raise AnycubicCloudError(f"Network error calling {path}: {exc}") from exc
+
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            cloud_log(f"INVALID JSON ({status}) on {path}: {raw[:180]}")
+            raise AnycubicCloudError(f"Invalid JSON from {path}: {raw[:200]}", status=status) from exc
+
+        if isinstance(parsed, dict) and "code" in parsed:
+            code = parsed.get("code")
+            msg = parsed.get("msg") or parsed.get("message") or ""
+            data_val = parsed.get("data")
+            data_summary = f"dict({sorted(data_val.keys())})" if isinstance(data_val, dict) else (f"list(len={len(data_val)})" if isinstance(data_val, list) else type(data_val).__name__)
+            cloud_log(f"RESP {status} {path}: code={code} msg={msg!r} data={data_summary}")
+            if code not in (1, 200):
+                raise AnycubicCloudError(str(msg or f"API error {code}"), code=code, status=status)
+            return data_val
+        cloud_log(f"RESP {status} {path}: raw_type={type(parsed).__name__}")
+        return parsed
+
+    # --- OAuth login & token exchange ---
+
+    def get_oauth_token(self, code: str) -> Dict[str, Any]:
+        """Exchange a Casdoor OAuth authorization code for an access_token."""
+        clean_code = extract_oauth_code(code)
+        if not clean_code:
+            raise AnycubicCloudError("Missing OAuth authorization code")
+        data = self.request(
+            "POST",
+            "/v3/public/getoauthToken",
+            query={"code": clean_code},
+            require_token=False,
+        )
+        return data if isinstance(data, dict) else {"access_token": str(data or "")}
+
+    def login_with_access_token(self, access_token: str, pc_id: Optional[str] = None) -> Dict[str, Any]:
+        """Exchange an OAuth access_token for an Anycubic Cloud session token (XX-Token)."""
+        at = (access_token or "").strip()
+        if not at:
+            raise AnycubicCloudError("Missing OAuth access_token")
+        device_id = pc_id or hashlib.sha256(f"orca-anycubic-{self.region}".encode("utf-8")).hexdigest()[:32]
+        data = self.request(
+            "POST",
+            "/v3/public/loginWithAccessToken",
+            payload={
+                "device_type": "pc",
+                "access_token": at,
+                "pc_id": device_id,
+            },
+            require_token=False,
+        )
+        if not isinstance(data, dict):
+            raise AnycubicCloudError("Unexpected loginWithAccessToken response format")
+        token = str(data.get("token") or data.get("xx_token") or "").strip()
+        if not token:
+            raise AnycubicCloudError("Anycubic Cloud login succeeded but did not return a session token")
+        self.token = token
+        user = data.get("user") if isinstance(data.get("user"), dict) else {}
+        display_name = str(
+            user.get("user_nickname")
+            or user.get("display_name")
+            or user.get("nickname")
+            or user.get("email")
+            or data.get("user_nickname")
+            or ""
+        ).strip()
+        return {"token": token, "user_name": display_name, "user": user, "raw": data}
+
+    def exchange_oauth_code(self, code_or_url: str, pc_id: Optional[str] = None) -> Dict[str, Any]:
+        """Complete OAuth login from acnext://login#access_token=... OR acnext://login?code=..."""
+        info = extract_oauth_payload(code_or_url)
+        direct_token = info["access_token"] or info["id_token"]
+        if direct_token:
+            cloud_log(f"Using direct OAuth access_token ({mask_secret(direct_token)}) for loginWithAccessToken")
+            return self.login_with_access_token(direct_token, pc_id=pc_id)
+
+        oauth_data = self.get_oauth_token(info["code"] or code_or_url)
+        access_token = str(
+            oauth_data.get("access_token")
+            or oauth_data.get("id_token")
+            or oauth_data.get("token")
+            or ""
+        ).strip()
+        if not access_token:
+            raise AnycubicCloudError("OAuth code exchange did not return an access_token")
+        return self.login_with_access_token(access_token, pc_id=pc_id)
+
+    # --- Printer discovery & live status ---
+
+    def list_printers(self) -> List[Dict[str, Any]]:
+        """List printers bound to the authenticated Anycubic Cloud account."""
+        data = self.request("GET", "/work/printer/getPrinters")
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            return data.get("printers") or data.get("list") or []
+        return []
+
+    def get_printers_status(self, printer_ids: Optional[List[int]] = None) -> Any:
+        """Query live status for one or more bound printers."""
+        payload: Dict[str, Any] = {}
+        if printer_ids is not None:
+            payload["printer_ids"] = printer_ids
+        return self.request("POST", "/v2/printer/printersStatus", payload=payload)
+
+    def get_printer_info(self, printer_id: int) -> Any:
+        """Fetch detailed printer metadata and current job info."""
+        return self.request("GET", "/v2/printer/info", query={"id": printer_id})
+
+    def get_multi_color_box_info(self, printer_id: int) -> Any:
+        """Fetch ACE Pro / multi-color box slot materials, colors, and drying state."""
+        return self.request("GET", "/v2/printer/getMultiColorBoxInfo", query={"id": printer_id})
+
+    def get_external_shelves(self, printer_id: int) -> Any:
+        """Fetch external spool shelf state for a printer."""
+        return self.request("GET", "/v2/printer/getExternalShelves", query={"id": printer_id})
+
+    def get_print_history(self, page: int = 1, limit: int = 20) -> Any:
+        """Fetch recent cloud print history."""
+        return self.request("GET", "/v2/project/printHistory", query={"page": page, "limit": limit})
+
+    def list_user_files(self, page: int = 1, limit: int = 20) -> List[Dict[str, Any]]:
+        """List files stored in the authenticated Anycubic Cloud account."""
+        data = self.request("GET", "/work/index/userFiles", query={"page": page, "limit": limit})
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            return data.get("list") or data.get("files") or data.get("rows") or []
+        return []
+
+    def get_project_info(self, project_id: int) -> Any:
+        """Fetch detailed project telemetry (including live target nozzle/bed temperatures in settings)."""
+        return self.request("GET", "/v2/project/info", query={"id": int(project_id)})
+
+    def get_active_projects(self, printer_id: int, limit: int = 5) -> Any:
+        """Fetch active/recent projects for a printer (contains live target_nozzle_temp / target_hotbed_temp)."""
+        return self.request(
+            "GET",
+            "/work/project/getProjects",
+            query={"printer_id": int(printer_id), "print_status": 1, "page": 1, "limit": int(limit)},
+        )
+
+    def get_printer_detail(self, printer_id: int) -> Dict[str, Any]:
+        """Fetch combined cloud printer info, live status, active project, ACE Pro box, and external shelf."""
+        pid = int(printer_id)
+        info = self.get_printer_info(pid)
+        multi_box: Any = None
+        external_shelves: Any = None
+        printer_status: Any = None
+        active_project: Any = None
+        try:
+            multi_box = self.get_multi_color_box_info(pid)
+        except AnycubicCloudError:
+            pass
+        try:
+            external_shelves = self.get_external_shelves(pid)
+        except AnycubicCloudError:
+            pass
+        try:
+            st_raw = self.get_printers_status([pid])
+            if isinstance(st_raw, list):
+                for item in st_raw:
+                    if isinstance(item, dict) and int(item.get("id") or item.get("printer_id") or 0) == pid:
+                        printer_status = item
+                        break
+                if printer_status is None and st_raw and isinstance(st_raw[0], dict):
+                    printer_status = st_raw[0]
+            elif isinstance(st_raw, dict):
+                printer_status = st_raw
+        except AnycubicCloudError:
+            pass
+        # Fetch active project details when printing/paused to populate target temperatures & live settings
+        proj_obj = info.get("project") if isinstance(info, dict) and isinstance(info.get("project"), dict) else {}
+        is_active = (
+            (isinstance(info, dict) and int(info.get("is_printing") or 0) == 2)
+            or bool(proj_obj)
+        )
+        if is_active:
+            proj_id = 0
+            for k in ("id", "project_id", "task_id", "taskid"):
+                v = proj_obj.get(k)
+                if v is not None and str(v).isdigit() and int(v) > 0:
+                    proj_id = int(v)
+                    break
+            if proj_id > 0:
+                try:
+                    active_project = self.get_project_info(proj_id)
+                except AnycubicCloudError:
+                    pass
+            if not active_project:
+                try:
+                    projs = self.get_active_projects(pid, limit=3)
+                    if isinstance(projs, list) and projs and isinstance(projs[0], dict):
+                        active_project = projs[0]
+                    elif isinstance(projs, dict):
+                        lst = projs.get("list") or projs.get("rows") or projs.get("data") or []
+                        if isinstance(lst, list) and lst and isinstance(lst[0], dict):
+                            active_project = lst[0]
+                except AnycubicCloudError:
+                    pass
+        return {
+            "printer_id": pid,
+            "info": info,
+            "printer_status": printer_status,
+            "active_project": active_project,
+            "multi_color_box": multi_box,
+            "external_shelves": external_shelves,
+        }
+
+    # --- File upload & remote print ---
+
+    def lock_storage_space(self, filename: str, filesize: int) -> Dict[str, Any]:
+        """Reserve cloud storage space and obtain a pre-signed upload target."""
+        data = self.request(
+            "POST",
+            "/v2/cloud_storage/lockStorageSpace",
+            payload={"name": filename, "size": int(filesize), "is_temp_file": 0},
+        )
+        return data if isinstance(data, dict) else {}
+
+    def unlock_storage_space(self, lock_id: Any, is_delete_cos: bool = True) -> Any:
+        """Release a previously reserved cloud storage lock."""
+        return self.request(
+            "POST",
+            "/v2/cloud_storage/unlockStorageSpace",
+            payload={"id": lock_id, "is_delete_cos": 1 if is_delete_cos else 0},
+        )
+
+    def upload_bytes(
+        self,
+        filename: str,
+        content: bytes,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Upload raw .gcode or .gcode.3mf bytes to Anycubic Cloud storage and register the file."""
+        clean_name = Path(filename or "print.gcode").name
+        filesize = len(content)
+        if filesize <= 0:
+            raise AnycubicCloudError("Cannot upload an empty file to Anycubic Cloud")
+        file_md5 = hashlib.md5(content).hexdigest().lower()
+
+        if progress_cb:
+            progress_cb(10, "Reserving Anycubic Cloud storage...")
+        lock_info = self.lock_storage_space(clean_name, filesize)
+        lock_id = lock_info.get("id")
+        presign_url = lock_info.get("preSignUrl") or lock_info.get("url")
+        if not presign_url:
+            raise AnycubicCloudError("Cloud storage lock did not return a pre-signed upload URL")
+
+        if progress_cb:
+            progress_cb(30, f"Uploading {clean_name} ({filesize // 1024} KB) to cloud storage...")
+        try:
+            put_req = urllib.request.Request(
+                presign_url,
+                data=content,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(filesize),
+                    "User-Agent": DEFAULT_USER_AGENT,
+                },
+                method="PUT",
+            )
+            with urllib.request.urlopen(put_req, timeout=max(self.timeout, 120.0)) as resp:
+                if getattr(resp, "status", 200) not in (200, 201, 204):
+                    raise AnycubicCloudError(f"Cloud storage PUT failed with status {resp.status}")
+        except PermissionError as exc:
+            if lock_id is not None:
+                try:
+                    self.unlock_storage_space(lock_id, is_delete_cos=True)
+                except Exception:
+                    pass
+            host = urllib.parse.urlparse(presign_url).netloc or presign_url
+            raise AnycubicCloudError(
+                f"OrcaSlicer blocked upload to cloud storage host ({host}). Approve the permission dialog and retry."
+            ) from exc
+        except Exception as exc:
+            if lock_id is not None:
+                try:
+                    self.unlock_storage_space(lock_id, is_delete_cos=True)
+                except Exception:
+                    pass
+            if isinstance(exc, AnycubicCloudError):
+                raise
+            raise AnycubicCloudError(f"Cloud storage upload failed: {exc}") from exc
+
+        if progress_cb:
+            progress_cb(80, "Registering uploaded file in Anycubic Cloud...")
+        reg_payload = {
+            "user_lock_space_id": lock_id,
+            "name": clean_name,
+            "size": filesize,
+            "md5": file_md5,
+        }
+        registered = self.request("POST", "/v2/profile/newUploadFile", payload=reg_payload)
+        file_id = extract_cloud_file_id(registered)
+        if progress_cb:
+            progress_cb(95, "Cloud upload complete")
+        return {
+            "filename": clean_name,
+            "filesize": filesize,
+            "md5": file_md5,
+            "lock_id": lock_id,
+            "file_id": file_id,
+            "file_record": registered,
+        }
+
+    def upload_file(
+        self,
+        file_path: str | Path,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Upload a .gcode or .gcode.3mf file to Anycubic Cloud storage and register it."""
+        path = Path(file_path)
+        if not path.is_file():
+            raise AnycubicCloudError(f"File not found: {path}")
+        return self.upload_bytes(path.name, path.read_bytes(), progress_cb=progress_cb)
+
+    def upload_and_print_bytes(
+        self,
+        printer_id: int,
+        filename: str,
+        content: bytes,
+        ams_box_mapping: Optional[List[Dict[str, Any]]] = None,
+        task_settings: Optional[Dict[str, Any]] = None,
+        progress_cb: Optional[Callable[[int, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Upload bytes to Anycubic Cloud and immediately start printing on printer_id."""
+        uploaded = self.upload_bytes(filename, content, progress_cb=progress_cb)
+        file_id = uploaded.get("file_id")
+        if file_id is None:
+            raise AnycubicCloudError("Cloud upload succeeded but did not return a file_id")
+        if progress_cb:
+            progress_cb(97, f"Starting cloud print on printer #{printer_id}...")
+        result = self.start_print(
+            printer_id=int(printer_id),
+            file_id=file_id,
+            ams_box_mapping=ams_box_mapping,
+            task_settings=task_settings,
+        )
+        if progress_cb:
+            progress_cb(100, "Cloud print started")
+        return {"uploaded": uploaded, "print_result": result}
+
+    def start_print(
+        self,
+        printer_id: int,
+        file_id: Any,
+        ams_box_mapping: Optional[List[Dict[str, Any]]] = None,
+        task_settings: Optional[Dict[str, Any]] = None,
+    ) -> Any:
+        """Submit a cloud print task via /v3/printer/sendFile (native ACE Pro mapping) with /work/operation/sendOrder fallback."""
+        ts = task_settings or {}
+        pid = int(printer_id)
+        auto_lvl = 1 if ts.get("auto_leveling", True) else 0
+        vib_comp = 1 if ts.get("vibration_compensation", False) else 0
+        flow_cal = 1 if ts.get("flow_calibration", False) else 0
+        timelapse = 1 if ts.get("timelapse", False) else 0
+        ai_det = 1 if ts.get("ai_detect", False) else 0
+        ams_map = ams_box_mapping or []
+        use_ams = 1 if ams_map else 0
+        ams_info_obj = {
+            "use_ams": use_ams,
+            "ams_box_mapping": ams_map,
+        }
+
+        v3_payload = {
+            "printer_ids": [pid],
+            "is_start_print": 1,
+            "print_number": 1,
+            "order_id": 1,
+            "solt_color_material_match": use_ams,
+            "ams_info": ams_info_obj,
+            "data": {
+                "file_id": file_id,
+                "filetype": 0,
+                "project_type": 1,
+                "evoke_from": 0,
+                "ams_box_mapping": ams_map,
+                "task_settings": {
+                    "auto_leveling": auto_lvl,
+                    "vibration_compensation": vib_comp,
+                    "flow_calibration": flow_cal,
+                    "ai_detect": ai_det,
+                    "camera_timelapse": timelapse,
+                },
+            },
+        }
+        try:
+            return self.request("POST", "/v3/printer/sendFile", payload=v3_payload)
+        except AnycubicCloudError as first_exc:
+            cloud_log(f"/v3/printer/sendFile failed ({first_exc}); retrying via /work/operation/sendOrder")
+            order_payload = {
+                "printer_id": pid,
+                "project_id": 0,
+                "order_id": 1,
+                "is_delete_file": 0,
+                "ams_info": ams_info_obj,
+                "data": {
+                    "file_id": file_id,
+                    "matrix": "",
+                    "filetype": 0,
+                    "project_type": 1,
+                    "template_id": -2074361784,
+                    "use_ams": use_ams,
+                    "ams_info": ams_info_obj,
+                    "ams_box_mapping": ams_map,
+                    "task_settings": {
+                        "auto_leveling": auto_lvl,
+                        "vibration_compensation": vib_comp,
+                        "flow_calibration": flow_cal,
+                        "ai_detect": ai_det,
+                        "timelapse": {"status": timelapse},
+                    },
+                },
+            }
+            return self.request("POST", "/work/operation/sendOrder", payload=order_payload)
+
+    def send_printer_tool_command(self, printer_id: int, command_type: str, data: Optional[Dict[str, Any]] = None) -> Any:
+        """Send a control command (pause/resume/stop/light/temp) via /v2/printer/tool."""
+        payload = {
+            "printer_id": int(printer_id),
+            "type": command_type,
+            "data": data or {},
+        }
+        return self.request("POST", "/v2/printer/tool", payload=payload)
+
+    def send_order(self, printer_id: int, order_id: int, data: Optional[Dict[str, Any]] = None) -> Any:
+        """Send a cloud control order via /work/operation/sendOrder."""
+        payload: Dict[str, Any] = {
+            "printer_id": int(printer_id),
+            "order_id": int(order_id),
+        }
+        if data is not None:
+            payload["data"] = data
+        return self.request("POST", "/work/operation/sendOrder", payload=payload)
+
+    def get_camera_credentials(self, printer_id: int) -> Dict[str, Any]:
+        """Request temporary Cloud camera credentials (AWS Kinesis Video Streams WebRTC or Agora/Shengwang) via order_id=1001."""
+        pid = int(printer_id)
+        info_raw = self.get_printer_info(pid)
+        info = _as_dict(info_raw)
+        base = _as_dict(info.get("base"))
+        printer_key = _first_str([info, base], ("key", "device_key"), "")
+        features_raw = info.get("features") if isinstance(info.get("features"), list) else []
+        feature_names = set()
+        for f in features_raw:
+            if isinstance(f, str):
+                feature_names.add(f.strip())
+            elif isinstance(f, dict):
+                for k in ("name", "code", "feature", "key"):
+                    if f.get(k):
+                        feature_names.add(str(f[k]).strip())
+        prefer_agora = "shengwang_rdt_support" in feature_names
+
+        def _try_order(sw_flag: bool) -> Optional[Dict[str, Any]]:
+            res = self.request(
+                "POST",
+                "/work/operation/sendOrder",
+                payload={
+                    "order_id": 1001,
+                    "printer_id": pid,
+                    "shengwang_rtc_support": bool(sw_flag),
+                },
+            )
+            data = _as_dict(res)
+            tok = _as_dict(data.get("token"))
+            if (
+                tok.get("region")
+                and tok.get("tmpSecretId")
+                and tok.get("tmpSecretKey")
+                and tok.get("sessionToken")
+                and printer_key
+            ):
+                cloud_log(
+                    f"Cloud camera token ready: provider=aws_kvs region={tok.get('region')!r} "
+                    f"channel={mask_secret(printer_key)} ak={mask_secret(str(tok.get('tmpSecretId')))}"
+                )
+                return {
+                    "provider": "aws_kvs",
+                    "printer_id": pid,
+                    "channel_name": printer_key,
+                    "region": str(tok["region"]),
+                    "access_key_id": str(tok["tmpSecretId"]),
+                    "secret_access_key": str(tok["tmpSecretKey"]),
+                    "session_token": str(tok["sessionToken"]),
+                }
+            sw = _as_dict(data.get("shengwang"))
+            sw_dev = _as_dict(data.get("shengwang_device"))
+            if sw.get("appid") and sw.get("channel"):
+                cloud_log(
+                    f"Cloud camera token ready: provider=agora channel={mask_secret(str(sw.get('channel')))} "
+                    f"uid={sw.get('client_uid')!r} enc={sw.get('encryption_mode')!r}"
+                )
+                return {
+                    "provider": "agora",
+                    "printer_id": pid,
+                    "appid": str(sw["appid"]),
+                    "channel": str(sw["channel"]),
+                    "rtc_token": str(sw.get("rtc_token") or ""),
+                    "client_uid": sw.get("client_uid", 0),
+                    "printer_uid": sw_dev.get("uid"),
+                    "encryption_mode": str(sw.get("encryption_mode") or ""),
+                    "encryption_key": str(sw.get("encryption_key") or ""),
+                    "encryption_kdf_salt": sw.get("encryption_kdf_salt"),
+                }
+            return None
+
+        creds = _try_order(prefer_agora)
+        if creds is None:
+            try:
+                creds = _try_order(not prefer_agora)
+            except AnycubicCloudError:
+                pass
+        if creds is None:
+            raise AnycubicCloudError(
+                "Anycubic Cloud did not return camera stream credentials (check that the printer is online and has a camera)."
+            )
+        return creds
+
+
+def _first_num(sources: List[Dict[str, Any]], keys: tuple[str, ...], default: float = 0.0) -> float:
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        for k in keys:
+            val = src.get(k)
+            if val is not None and val != "":
+                try:
+                    return float(val)
+                except (TypeError, ValueError):
+                    pass
+    return float(default)
+
+
+def _first_int(sources: List[Dict[str, Any]], keys: tuple[str, ...], default: int = 0) -> int:
+    return int(round(_first_num(sources, keys, float(default))))
+
+
+def _first_str(sources: List[Dict[str, Any]], keys: tuple[str, ...], default: str = "") -> str:
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        for k in keys:
+            val = src.get(k)
+            if val is not None and str(val).strip():
+                return str(val).strip()
+    return default
+
+
+def _norm_color_hex(val: Any, fallback: str = "#afafaf") -> str:
+    if isinstance(val, (list, tuple)) and len(val) >= 3:
+        try:
+            r, g, b = [max(0, min(255, int(val[i]))) for i in range(3)]
+            return f"#{r:02x}{g:02x}{b:02x}"
+        except (TypeError, ValueError):
+            return fallback
+    s = str(val or "").strip()
+    if s.startswith("#") and len(s) >= 7:
+        return s[:7].lower()
+    if len(s) in (6, 8) and all(c in "0123456789abcdefABCDEF" for c in s):
+        return f"#{s[:6].lower()}"
+    return fallback
+
+
+def build_orca_get_version_payload(firmware: str = "", product_name: str = "") -> Dict[str, Any]:
+    """Build an OrcaSlicer-compatible get_version response + capability flags so Print Plate options unlock."""
+    return {
+        "info": {
+            "command": "get_version",
+            "result": "success",
+            "module": [
+                {
+                    "name": "ota",
+                    "sw_ver": (firmware or "").strip() or "1.0.0.0",
+                    "product_name": (product_name or "").strip() or "Anycubic Printer",
+                }
+            ],
+            "capabilities": {
+                "flags": {
+                    "support_send_to_sd": True,
+                    "support_mqtt_alive": True,
+                    "support_timelapse": True,
+                    "support_bed_leveling": 1,
+                    "support_flow_calibration": True,
+                    "support_filament_backup": True,
+                }
+            },
+        }
+    }
+
+
+def _norm_nozzle_diameter(val: Any, default: str = "0.4") -> str:
+    if isinstance(val, dict):
+        for k in ("diameter", "nozzle_diameter", "size", "value"):
+            if val.get(k) is not None:
+                return _norm_nozzle_diameter(val.get(k), default)
+        return default
+    if isinstance(val, (list, tuple)) and val:
+        return _norm_nozzle_diameter(val[0], default)
+    try:
+        f = float(str(val).strip().lower().replace("mm", "").strip())
+        if 0.1 <= f <= 2.0:
+            return f"{f:.2f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        pass
+    return default
+
+
+def _extract_firmware_version(info: Dict[str, Any], base: Dict[str, Any]) -> str:
+    """Extract clean firmware version string (Anycubic Cloud returns info['version'] as a dict)."""
+    ver = info.get("version")
+    if isinstance(ver, dict):
+        for k in ("firmware_version", "cur_version", "version", "target_version"):
+            val = ver.get(k)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    elif isinstance(ver, str) and ver.strip():
+        return ver.strip()
+    for src in (base, info):
+        if isinstance(src, dict):
+            val = src.get("firmware_version")
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
+_GENERIC_TRAY_INFO_IDX = {
+    "PLA": "GFL99",
+    "PLA+": "GFL99",
+    "PLA SILK": "GFL96",
+    "PLA HIGH SPEED": "GFL95",
+    "PLA-CF": "GFL98",
+    "PETG": "GFG99",
+    "PETG HF": "GFG96",
+    "PETG-CF": "GFG98",
+    "ABS": "GFB99",
+    "ASA": "GFB98",
+    "TPU": "GFU99",
+    "PA": "GFN99",
+    "PA-CF": "GFN98",
+    "PC": "GFC99",
+    "PVA": "GFS99",
+    "HIPS": "GFS98",
+    "PP": "GFP97",
+    "PCTG": "GFG97",
+}
+
+
+def filament_type_to_tray_info_idx(mat: str) -> str:
+    """Map an Anycubic filament material name to a standard OrcaSlicer/Bambu Generic tray_info_idx."""
+    u = str(mat or "").strip().upper()
+    if u in _GENERIC_TRAY_INFO_IDX:
+        return _GENERIC_TRAY_INFO_IDX[u]
+    for key, idx in _GENERIC_TRAY_INFO_IDX.items():
+        if key in u:
+            return idx
+    return "GFL99"
+
+
+_LOGGED_DETAIL_SCHEMA_PIDS: set[int] = set()
+
+
+def _as_dict(val: Any) -> Dict[str, Any]:
+    """Return val as dict, automatically parsing JSON-encoded dict strings returned by Anycubic Cloud."""
+    if isinstance(val, dict):
+        return val
+    if isinstance(val, str):
+        s = val.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
+    return {}
+
+
+def normalize_cloud_telemetry(
+    printer_id: int,
+    detail: Dict[str, Any],
+    fallback_name: str = "",
+) -> Dict[str, Any]:
+    """Normalize Anycubic Cloud /v2/printer/info + printersStatus + active_project + ACE Pro into unified telemetry."""
+    info = _as_dict(detail.get("info"))
+    pstatus = _as_dict(detail.get("printer_status"))
+    act_proj = _as_dict(detail.get("active_project"))
+
+    base = _as_dict(info.get("base"))
+    param = _as_dict(info.get("parameter"))
+    proj = _as_dict(info.get("project"))
+    tools = _as_dict(info.get("tools"))
+    adv = _as_dict(info.get("advance"))
+    machine_data = _as_dict(info.get("machine_data"))
+
+    # Anycubic Cloud frequently returns project.settings / slice_param as JSON-encoded strings
+    proj_settings = _as_dict(proj.get("settings"))
+    proj_slice = _as_dict(proj.get("slice_param"))
+    act_settings = _as_dict(act_proj.get("settings"))
+    act_slice = _as_dict(act_proj.get("slice_param"))
+    pstatus_param = _as_dict(pstatus.get("parameter"))
+    pstatus_proj = _as_dict(pstatus.get("project"))
+    pstatus_settings = _as_dict(pstatus_proj.get("settings")) or _as_dict(pstatus.get("settings"))
+    param_settings = _as_dict(param.get("settings"))
+    temp_dict = (
+        _as_dict(param.get("temp"))
+        or _as_dict(pstatus_param.get("temp"))
+        or _as_dict(pstatus.get("temp"))
+        or _as_dict(proj.get("temp"))
+        or _as_dict(act_proj.get("temp"))
+        or _as_dict(info.get("temp"))
+    )
+
+    srcs = [
+        act_settings,
+        proj_settings,
+        pstatus_settings,
+        pstatus_param,
+        param,
+        param_settings,
+        temp_dict,
+        act_proj,
+        proj,
+        pstatus_proj,
+        pstatus,
+        act_slice,
+        proj_slice,
+        machine_data,
+        base,
+        info,
+        tools,
+        adv,
+    ]
+
+    if printer_id not in _LOGGED_DETAIL_SCHEMA_PIDS and info:
+        _LOGGED_DETAIL_SCHEMA_PIDS.add(printer_id)
+        cloud_log(
+            f"Printer #{printer_id} schema keys: "
+            f"param={sorted(param.keys())} pstatus={sorted(pstatus.keys())} "
+            f"project={sorted(proj.keys())} proj_settings={sorted(proj_settings.keys())} "
+            f"act_proj={sorted(act_proj.keys())} act_settings={sorted(act_settings.keys())}"
+        )
+
+    device_status = _first_int([info, base], ("device_status", "online", "status"), 1)
+    online = device_status in (1, True)
+
+    is_printing = _first_int([info, proj], ("is_printing",), 0)
+    raw_state = _first_str([proj, info, base], ("print_status", "state", "status"), "")
+    state_low = raw_state.lower()
+    if state_low in ("printing", "running", "2", "1") and is_printing != 1:
+        state = "printing"
+    elif state_low in ("paused", "pause", "3"):
+        state = "paused"
+    elif state_low in ("finished", "finish", "done", "complete", "4"):
+        state = "finished"
+    elif is_printing == 2:
+        state = "printing"
+    else:
+        state = state_low if state_low and not state_low.isdigit() else "idle"
+
+    # ACE Pro / multi_color_box
+    raw_mcb = detail.get("multi_color_box")
+    if not raw_mcb:
+        raw_mcb = info.get("multi_color_box")
+    box_list = raw_mcb if isinstance(raw_mcb, list) else (raw_mcb.get("multi_color_box") if isinstance(raw_mcb, dict) else [])
+    if not isinstance(box_list, list):
+        box_list = []
+
+    filaments: List[Dict[str, Any]] = []
+    drying_status: List[Dict[str, Any]] = []
+    for idx_b, box in enumerate(box_list):
+        if not isinstance(box, dict):
+            continue
+        box_id = _first_int([box], ("id", "box_id"), idx_b)
+        loaded_slot = _first_int([box], ("loaded_slot",), -1)
+        dry = box.get("drying_status")
+        if isinstance(dry, dict):
+            drying_status.append({
+                "box_id": max(0, box_id),
+                "status": _first_int([dry], ("status",), 0),
+                "target_temp": _first_int([dry], ("target_temp",), 0),
+                "duration": _first_int([dry], ("duration",), 0),
+                "remain_time": _first_int([dry], ("remain_time",), 0),
+            })
+        raw_slots = box.get("slots") or []
+        if isinstance(raw_slots, list):
+            for s_i, s in enumerate(raw_slots):
+                if not isinstance(s, dict):
+                    continue
+                slot_idx = _first_int([s], ("index", "slot_id"), s_i)
+                mat = _first_str([s], ("type", "material_type", "material_name"), "?")
+                col = _norm_color_hex(s.get("color"))
+                filaments.append({
+                    "slot": max(0, box_id) * 4 + max(0, slot_idx),
+                    "box_id": max(0, box_id),
+                    "box_slot": max(0, slot_idx),
+                    "source": "ace",
+                    "type": mat,
+                    "color": col,
+                    "brand": _first_str([s], ("brand", "brand_name"), "Anycubic"),
+                    "loaded": (slot_idx == loaded_slot) or bool(s.get("loaded")),
+                    "available": mat not in ("", "?") and _first_int([s], ("status",), 6) not in (0, 4),
+                })
+
+    # External spool shelf
+    ext = detail.get("external_shelves") or info.get("external_shelves")
+    if isinstance(ext, dict) and (ext.get("loaded") or ext.get("type") or ext.get("material_name")):
+        filaments.append({
+            "slot": -1,
+            "box_id": -1,
+            "box_slot": 0,
+            "source": "external",
+            "type": _first_str([ext], ("type", "material_name"), "PLA"),
+            "color": _norm_color_hex(ext.get("color"), "#888888"),
+            "brand": _first_str([ext], ("brand_name", "brand"), "External"),
+            "loaded": bool(ext.get("loaded", True)),
+            "available": bool(ext.get("loaded", True)),
+        })
+
+    model_name = _first_str([info, base], ("model", "machine_name", "name"), fallback_name or "Anycubic Printer")
+    dev_name = _first_str([info, base], ("name", "printer_name", "model"), fallback_name or model_name)
+    model_id = _first_str([info, base], ("machine_type", "model_id"), "")
+    nozzle_dia = _norm_nozzle_diameter(
+        info.get("nozzle_diameter") or base.get("nozzle_diameter") or param.get("nozzle_diameter"),
+        default="0.4",
+    )
+
+    remain_sec = _first_int([proj, proj_settings, info, param], ("remain_time", "remaining_time", "left_time"), 0)
+    if remain_sec <= 0:
+        est_sec = _first_int([proj, proj_settings, info], ("estimate", "estimate_seconds", "estimated_time_s", "total_time"), 0)
+        elapsed_sec = _first_int([proj, info], ("print_time", "used_time"), 0)
+        if est_sec > elapsed_sec > 0:
+            remain_sec = est_sec - elapsed_sec
+
+    live_temp_srcs = [
+        act_settings,
+        proj_settings,
+        pstatus_settings,
+        pstatus_param,
+        param,
+        param_settings,
+        temp_dict,
+        act_proj,
+        proj,
+        pstatus_proj,
+        pstatus,
+        machine_data,
+        base,
+        info,
+        tools,
+        adv,
+    ]
+    target_temp_srcs = (
+        live_temp_srcs + [act_slice, proj_slice]
+        if state in ("printing", "paused", "heating")
+        else live_temp_srcs
+    )
+
+    def _pick_target_temp(keys: tuple[str, ...]) -> float:
+        first_seen: Optional[float] = None
+        for src in target_temp_srcs:
+            if not isinstance(src, dict):
+                continue
+            for k in keys:
+                val = src.get(k)
+                if val is not None and val != "":
+                    try:
+                        f = float(val)
+                        if f > 0:
+                            return f
+                        if first_seen is None:
+                            first_seen = f
+                    except (TypeError, ValueError):
+                        pass
+        return float(first_seen or 0.0)
+
+    return {
+        "connected": online,
+        "connection_mode": "cloud",
+        "ip": f"Cloud #{printer_id}",
+        "device_id": str(printer_id),
+        "device_name": dev_name,
+        "model": model_name,
+        "model_id": model_id,
+        "firmware": _extract_firmware_version(info, base),
+        "nozzle_diameter": nozzle_dia,
+        "state": state,
+        "progress": _first_int([proj, act_proj, pstatus_proj, info], ("progress", "print_progress"), 0),
+        "job_name": _first_str([proj, act_proj, pstatus_proj], ("filename", "gcode_name", "name", "project_name"), "")
+        or _first_str([info], ("filename", "gcode_name", "project_name"), ""),
+        "curr_layer": _first_int([proj, act_proj, pstatus_proj, info], ("curr_layer", "current_layer"), 0),
+        "total_layers": _first_int([proj, act_proj, pstatus_proj, info], ("total_layers", "total_layer"), 0),
+        "remain_time": remain_sec,
+        "print_time": _first_int([proj, act_proj, info], ("print_time", "used_time"), 0),
+        "nozzle_temp": _first_num(live_temp_srcs, ("curr_nozzle_temp", "nozzle_temp", "temp_nozzle"), 0.0),
+        "target_nozzle_temp": _pick_target_temp(
+            ("target_nozzle_temp", "nozzle_target_temp", "set_nozzle_temp", "nozzle_temp_target", "target_temp_nozzle", "nozzle_temperature")
+        ),
+        "bed_temp": _first_num(live_temp_srcs, ("curr_hotbed_temp", "hotbed_temp", "bed_temp"), 0.0),
+        "target_bed_temp": _pick_target_temp(
+            ("target_hotbed_temp", "hotbed_target_temp", "bed_target_temp", "set_hotbed_temp", "target_bed_temp", "hotbed_temp_target", "hotbed_temperature")
+        ),
+        "fan": _first_int(srcs, ("fan_speed_pct", "fan_speed", "cooling_fan_speed", "fan"), 0),
+        "light": _first_int(srcs, ("light", "led_status"), 1),
+        "speed_mode": _first_int([proj, param, info], ("print_speed_mode", "speed_mode"), 2),
+        "printer_key": _first_str([info, base], ("key", "device_key"), ""),
+        "camera_url": _first_str([info, tools, adv], ("rtsp_url", "flv_url", "camera_url"), ""),
+        "camera_active": False,
+        "has_multi_color_box": len(box_list) > 0,
+        "max_box_num": _first_int([info], ("max_box_num",), len(box_list)),
+        "filaments": filaments,
+        "drying_status": drying_status,
+        "files": {"local": [], "udisk": [], "video": []},
+        "last_error": "",
+        "last_error_code": 0,
+    }
+
+
+def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
+    """Translate normalized Anycubic Cloud telemetry into OrcaSlicer's Bambu push_status JSON."""
+    st = str(snap.get("state") or "idle").lower()
+    gcode_state = {
+        "printing": "RUNNING",
+        "paused": "PAUSE",
+        "finished": "FINISH",
+        "failed": "FAILED",
+    }.get(st, "IDLE")
+    mc_stage = {
+        "RUNNING": 1,
+        "PAUSE": 2,
+        "FINISH": 3,
+        "FAILED": 4,
+    }.get(gcode_state, 0)
+
+    # Group ACE slots into AMS units of 4 trays
+    by_box: Dict[int, List[Dict[str, Any]]] = {}
+    tray_exist_mask = 0
+    ext_tray: Optional[Dict[str, Any]] = None
+    for f in snap.get("filaments") or []:
+        col_hex = str(f.get("color") or "#afafaf").lstrip("#")[:6].upper() + "FF"
+        mat_type = str(f.get("type") or "PLA").strip() or "PLA"
+        info_idx = filament_type_to_tray_info_idx(mat_type)
+        bed_t = "75" if "PETG" in mat_type.upper() else ("100" if ("ABS" in mat_type.upper() or "ASA" in mat_type.upper()) else "60")
+        if f.get("source") == "external":
+            ext_tray = {
+                "id": "254",
+                "tray_info_idx": info_idx,
+                "tray_type": mat_type,
+                "tray_color": col_hex,
+                "cols": [col_hex],
+                "ctype": 0,
+                "tray_sub_brands": str(f.get("brand") or "Anycubic"),
+                "tray_diameter": "1.75",
+                "bed_temp": bed_t,
+                "nozzle_temp_min": "190",
+                "nozzle_temp_max": "250",
+                "remain": 100,
+                "tag_uid": "0",
+            }
+            continue
+        bid = max(0, int(f.get("box_id", 0)))
+        slot = max(0, int(f.get("box_slot", 0)))
+        if f.get("available", True) and mat_type not in ("", "?"):
+            tray_exist_mask |= 1 << (bid * 4 + slot)
+        by_box.setdefault(bid, []).append({
+            "id": str(slot),
+            "tray_info_idx": info_idx if mat_type not in ("", "?") else "",
+            "tray_type": mat_type if mat_type not in ("", "?") else "",
+            "tray_color": col_hex,
+            "cols": [col_hex],
+            "ctype": 0,
+            "tray_sub_brands": str(f.get("brand") or "Anycubic"),
+            "tray_diameter": "1.75",
+            "bed_temp": bed_t,
+            "nozzle_temp_min": "190",
+            "nozzle_temp_max": "250",
+            "remain": 100,
+            "tag_uid": "0",
+        })
+
+    ams_units = []
+    for bid in sorted(by_box.keys()):
+        ams_units.append({"id": str(bid), "humidity": "3", "temp": "25.0", "tray": by_box[bid]})
+
+    nozzle_dia = _norm_nozzle_diameter(snap.get("nozzle_diameter"), default="0.4")
+    remain_sec = int(snap.get("remain_time") or 0)
+    remain_min = max(0, remain_sec // 60) if remain_sec > 300 else max(0, remain_sec)
+    ams_bits_hex = f"{((1 << len(ams_units)) - 1):x}" if ams_units else "0"
+    tray_bits_hex = f"{tray_exist_mask:x}"
+
+    p: Dict[str, Any] = {
+        "command": "push_status",
+        "msg": 0,
+        "support_mqtt_alive": True,
+        "gcode_state": gcode_state,
+        "mc_print_stage": mc_stage,
+        "mc_print_error_code": 0,
+        "print_error": 0,
+        "sdcard": True,
+        "home_flag": (1 << 8) | 7 | (1 << 15) | (1 << 16),  # HAS_SDCARD_NORMAL + XYZ homed + flow & PA calibration flags
+        "nozzle_diameter": nozzle_dia,
+        "nozzle_type": "hardened_steel",
+        "nozzle_temp_range": [0, 320],
+        "bed_temp_range": [0, 120],
+        "support_send_to_sd": True,
+        "support_bed_leveling": 1,
+        "support_flow_calibration": True,
+        "support_timelapse": True,
+        "support_filament_backup": True,
+        "mc_percent": int(snap.get("progress") or 0),
+        "mc_remaining_time": remain_min,
+        "layer_num": int(snap.get("curr_layer") or 0),
+        "total_layer_num": int(snap.get("total_layers") or 0),
+        "subtask_name": str(snap.get("job_name") or ""),
+        "gcode_file": str(snap.get("job_name") or ""),
+        "nozzle_temper": float(snap.get("nozzle_temp") or 0.0),
+        "nozzle_target_temper": float(snap.get("target_nozzle_temp") or 0.0),
+        "bed_temper": float(snap.get("bed_temp") or 0.0),
+        "bed_target_temper": float(snap.get("target_bed_temp") or 0.0),
+        "cooling_fan_speed": str(int(round(int(snap.get("fan") or 0) * 15 / 100.0))),
+        "spd_lvl": int(snap.get("speed_mode") or 2),
+        "lights_report": [{"node": "chamber_light", "mode": "on" if snap.get("light") else "off"}],
+        "ams": {
+            "ams": ams_units,
+            "ams_exist_bits": ams_bits_hex,
+            "tray_exist_bits": tray_bits_hex,
+            "tray_read_done_bits": tray_bits_hex,
+            "tray_reading_bits": "0",
+            "tray_is_bbl_bits": "0",
+            "version": 3,
+            "tray_now": "255",
+        },
+    }
+    if ext_tray is not None:
+        p["vt_tray"] = ext_tray
+    return {"print": p}
+
+
+class AnycubicCloudSession:
+    """Live polling session for an Anycubic Cloud printer (populates Workbench & Orca Device tab)."""
+
+    def __init__(
+        self,
+        client: AnycubicCloudClient,
+        printer_id: int,
+        printer_name: str = "",
+        poll_interval: float = 5.0,
+        on_connect_cb: Optional[Callable[[bool, str, str], None]] = None,
+        on_telemetry_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> None:
+        self.client = client
+        self.printer_id = int(printer_id)
+        self.printer_name = printer_name
+        self.poll_interval = max(2.0, float(poll_interval))
+        self.on_connect_cb = on_connect_cb
+        self.on_telemetry_cb = on_telemetry_cb
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._connected_notified = False
+        self._telemetry: Dict[str, Any] = {
+            "connected": False,
+            "connection_mode": "cloud",
+            "ip": f"Cloud #{self.printer_id}",
+            "device_id": str(self.printer_id),
+            "device_name": printer_name or f"Printer #{self.printer_id}",
+            "model": printer_name or "Anycubic Cloud Printer",
+            "firmware": "",
+            "state": "idle",
+            "progress": 0,
+            "job_name": "",
+            "curr_layer": 0,
+            "total_layers": 0,
+            "remain_time": 0,
+            "nozzle_temp": 0.0,
+            "target_nozzle_temp": 0.0,
+            "bed_temp": 0.0,
+            "target_bed_temp": 0.0,
+            "fan": 0,
+            "light": 1,
+            "speed_mode": 2,
+            "camera_url": "",
+            "filaments": [],
+            "drying_status": [],
+            "files": {"local": [], "udisk": [], "video": []},
+        }
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name=f"anycubic-cloud-{self.printer_id}", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def poll_once(self) -> Dict[str, Any]:
+        detail = self.client.get_printer_detail(self.printer_id)
+        snap = normalize_cloud_telemetry(self.printer_id, detail, fallback_name=self.printer_name)
+        with self._lock:
+            self._telemetry = snap
+        if not self._connected_notified:
+            self._connected_notified = True
+            if self.on_connect_cb:
+                self.on_connect_cb(bool(snap.get("connected")), str(self.printer_id), "Connected via Anycubic Cloud")
+        if self.on_telemetry_cb:
+            self.on_telemetry_cb(dict(snap))
+        return snap
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.poll_once()
+            except Exception as exc:
+                cloud_log(f"Cloud poll error (printer #{self.printer_id}): {exc}")
+                if not self._connected_notified:
+                    self._connected_notified = True
+                    if self.on_connect_cb:
+                        self.on_connect_cb(False, str(self.printer_id), str(exc))
+            self._stop.wait(self.poll_interval)
+
+    def public_telemetry(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self._telemetry)
+
+    def to_orca_push_status(self) -> Dict[str, Any]:
+        return cloud_telemetry_to_orca_push_status(self.public_telemetry())
+
+    def control_print(self, action: str) -> bool:
+        try:
+            self.client.send_printer_tool_command(self.printer_id, action, {})
+            return True
+        except AnycubicCloudError:
+            return False
+
+
+def _cli() -> int:
+    parser = argparse.ArgumentParser(description="OrcaSlicer Anycubic Cloud client")
+    parser.add_argument("--token", default=os.environ.get("ANYCUBIC_CLOUD_TOKEN", ""), help="Anycubic Cloud XX-Token")
+    parser.add_argument("--region", choices=["en", "cn"], default=os.environ.get("ANYCUBIC_CLOUD_REGION", "en"))
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("printers", help="List printers bound to your Anycubic Cloud account")
+    p_info = sub.add_parser("info", help="Get printer info and ACE Pro slots")
+    p_info.add_argument("printer_id", type=int)
+    p_up = sub.add_parser("upload", help="Upload a .gcode or .gcode.3mf to Anycubic Cloud")
+    p_up.add_argument("file")
+
+    args = parser.parse_args()
+    client = AnycubicCloudClient(token=args.token, region=args.region)
+    try:
+        if args.cmd == "printers":
+            print(json.dumps(client.list_printers(), indent=2, ensure_ascii=False))
+        elif args.cmd == "info":
+            out = {
+                "info": client.get_printer_info(args.printer_id),
+                "multi_color_box": client.get_multi_color_box_info(args.printer_id),
+            }
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+        elif args.cmd == "upload":
+            print(json.dumps(client.upload_file(args.file), indent=2, ensure_ascii=False))
+        return 0
+    except AnycubicCloudError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())

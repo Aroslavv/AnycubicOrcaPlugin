@@ -1,0 +1,15 @@
+# build output
+dist/
+build/
+*.egg-info/
+
+# python
+__pycache__/
+*.py[cod]
+
+# local / logs
+*.log
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

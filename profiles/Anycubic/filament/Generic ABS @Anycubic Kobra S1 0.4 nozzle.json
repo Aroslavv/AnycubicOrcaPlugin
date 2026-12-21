@@ -1,0 +1,45 @@
+{
+	"type": "filament",
+	"name": "Generic ABS @Anycubic Kobra S1 0.4 nozzle",
+	"inherits": "Anycubic ABS @Anycubic Kobra S1 0.4 nozzle",
+	"from": "system",
+	"setting_id": "CdG8IKIa56RbG1ur",
+	"filament_id": "OFY9muEs",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"Generic ABS @Anycubic Kobra S1 0.4 nozzle"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_type": [
+		"ABS"
+	],
+	"compatible_printers": [
+		"Anycubic Kobra S1 0.4 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"full_fan_speed_layer": [
+		"10"
+	],
+	"nozzle_temperature_initial_layer": [
+		"260"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"pressure_advance": [
+		"0.025"
+	],
+	"textured_plate_temp": [
+		"110"
+	],
+	"textured_plate_temp_initial_layer": [
+		"110"
+	]
+}

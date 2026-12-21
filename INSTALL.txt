@@ -1,0 +1,34 @@
+Anycubic OrcaSlicer Plugin 2.0.8 - installation guide (Windows)
+===============================================================
+
+Requirements: OrcaSlicer 2.5.3 or newer (with Python plugin support).
+
+INSTALL
+1. Close OrcaSlicer.
+2. Extract the whole ZIP archive to any folder.
+3. Double-click: Install-AnycubicPlugin.bat
+4. Start OrcaSlicer and accept the plugin permission prompt.
+5. Select an Anycubic printer (e.g. Kobra S1 / S1 Max / Kobra 3 / Kobra 4 / Kobra X).
+6. Open the "Anycubic Workbench" tab:
+   - Cloud: click "Sign In with Browser" and sign in to your Anycubic account.
+     When the browser asks to open the Anycubic link, click "Open" / "Allow".
+     The sign-in completes automatically in OrcaSlicer.
+   - LAN: enable LAN Mode on the printer, then click "Scan LAN (SSDP)" or enter its IP.
+
+What the installer does:
+- copies the plugin to %APPDATA%\OrcaSlicer\orca_plugins\
+- registers the acnext:// and acnextcn:// link handler in the registry (HKCU);
+  this is what makes the Anycubic Cloud sign-in work
+- installs the Anycubic printer profiles and enables printer agents in OrcaSlicer
+- on the FIRST install it backs up the previous settings (registry, profiles,
+  OrcaSlicer.conf). Reinstalling or updating never overwrites that backup.
+
+If AnycubicSlicer Next is installed it keeps working: acnext:// links that are
+not meant for OrcaSlicer are passed on to it.
+
+UNINSTALL
+1. Close OrcaSlicer.
+2. Double-click: Uninstall-AnycubicPlugin.bat
+   The plugin is removed and the registry, profiles and settings are restored
+   to their state from before the first install. The saved Anycubic Cloud
+   session is deleted as well.

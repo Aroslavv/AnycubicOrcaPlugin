@@ -1,0 +1,1711 @@
+"""OrcaSlicer 2.5+ native Pages capability: Anycubic Workbench dashboard over window.orca IPC."""
+
+from __future__ import annotations
+
+import base64
+import json
+import threading
+import time
+from typing import Any, Dict, Optional
+
+try:
+    from orca.pages import PagesPluginCapabilityBase
+except ImportError:
+    class PagesPluginCapabilityBase:
+        def __init__(self):
+            self._posted = []
+
+        def post_message(self, data: Any) -> None:
+            self._posted.append(data)
+
+from .cloud import (
+    add_cloud_log_listener,
+    build_oauth_login_url,
+    clear_cloud_logs,
+    get_cloud_logs,
+    normalize_cloud_telemetry,
+    remove_cloud_log_listener,
+)
+from .printer_agent import get_active_agent
+from .protocol import discover_printers_ssdp
+
+
+MAX_CLOUD_UPLOAD_BYTES = 150 * 1024 * 1024  # 150 MB safety cap
+
+
+WORKBENCH_HTML = r"""<!DOCTYPE html>
+<html lang="en" class="ac-wb">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Anycubic Workbench</title>
+<style>
+  /* High-specificity theme tokens so OrcaSlicer's injected orca-plugin-defaults
+     (appended at head beforeend) never forces a white background in dark mode. */
+  html.ac-wb {
+    --bg: #161920;
+    --surface: #1f242d;
+    --surface-2: #272d38;
+    --surface-3: #14171d;
+    --border: #343c4b;
+    --text: #e8ecf3;
+    --muted: #93a0b4;
+    --accent: #00a896;
+    --accent-hover: #00bfa9;
+    --accent-2: #2ea8ff;
+    --ok: #2ecc71;
+    --warn: #f39c12;
+    --danger: #e74c3c;
+    color-scheme: dark;
+  }
+  html.ac-wb[data-orca-theme="light"] {
+    --bg: #f1f4f8;
+    --surface: #ffffff;
+    --surface-2: #f4f6fa;
+    --surface-3: #e9eef5;
+    --border: #d3dbe6;
+    --text: #1b222c;
+    --muted: #5c687a;
+    --accent: #00897b;
+    --accent-hover: #009c8c;
+    --accent-2: #0284c7;
+    color-scheme: light;
+  }
+
+  html.ac-wb, html.ac-wb body {
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 100vh !important;
+    background: var(--bg) !important;
+    color: var(--text) !important;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif !important;
+    font-size: 13px !important;
+    line-height: 1.4 !important;
+  }
+  html.ac-wb * { box-sizing: border-box; }
+
+  /* Sticky Header */
+  html.ac-wb header.topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    padding: 10px 16px;
+    background: var(--surface) !important;
+    border-bottom: 1px solid var(--border);
+  }
+  html.ac-wb .brand { display: flex; flex-direction: column; gap: 2px; min-width: 210px; }
+  html.ac-wb .brand-row { display: flex; align-items: center; gap: 8px; }
+  html.ac-wb .brand h1 { margin: 0 !important; font-size: 15px !important; font-weight: 700 !important; color: var(--text) !important; }
+  html.ac-wb .conn-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; align-items: center; }
+
+  /* Navigation Tabs */
+  html.ac-wb nav.subtabs {
+    display: flex; gap: 4px; align-items: center;
+    padding: 8px 16px 0 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  html.ac-wb nav.subtabs button.tab-btn {
+    background: transparent !important;
+    color: var(--muted) !important;
+    border: none !important;
+    border-bottom: 2px solid transparent !important;
+    border-radius: 6px 6px 0 0 !important;
+    padding: 8px 14px !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    cursor: pointer;
+  }
+  html.ac-wb nav.subtabs button.tab-btn:hover {
+    color: var(--text) !important;
+    background: var(--surface-2) !important;
+  }
+  html.ac-wb nav.subtabs button.tab-btn.active {
+    color: var(--accent-hover) !important;
+    border-bottom-color: var(--accent) !important;
+    background: var(--bg) !important;
+  }
+
+  /* Controls override (higher specificity than orca-plugin-defaults) */
+  html.ac-wb input, html.ac-wb select, html.ac-wb textarea {
+    background: var(--surface-3) !important;
+    color: var(--text) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 6px !important;
+    padding: 6px 9px !important;
+    font-size: 12px !important;
+    font-family: inherit !important;
+  }
+  html.ac-wb input[type="checkbox"] {
+    width: auto !important; padding: 0 !important; accent-color: var(--accent);
+  }
+  html.ac-wb input:focus, html.ac-wb select:focus, html.ac-wb textarea:focus {
+    outline: none !important;
+    border-color: var(--accent) !important;
+  }
+  html.ac-wb button {
+    background: var(--surface-2) !important;
+    color: var(--text) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 6px !important;
+    padding: 6px 11px !important;
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  html.ac-wb button:hover:not(:disabled) { border-color: var(--accent) !important; }
+  html.ac-wb button:disabled { opacity: 0.48; cursor: default; }
+  html.ac-wb button.primary {
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+    color: #ffffff !important;
+    font-weight: 600 !important;
+  }
+  html.ac-wb button.primary:hover:not(:disabled) {
+    background: var(--accent-hover) !important;
+    border-color: var(--accent-hover) !important;
+  }
+  html.ac-wb button.danger {
+    background: rgba(231,76,60,0.16) !important;
+    border-color: var(--danger) !important;
+    color: #ff9c91 !important;
+  }
+  html.ac-wb[data-orca-theme="light"] button.danger { color: #b91c1c !important; }
+
+  /* Layout Grids */
+  html.ac-wb .tab-panel { display: none; padding: 14px 16px 24px 16px; }
+  html.ac-wb .tab-panel.active { display: block; }
+  html.ac-wb .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+  html.ac-wb .col-stack { display: flex; flex-direction: column; gap: 14px; }
+
+  html.ac-wb .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  html.ac-wb .card h2 {
+    margin: 0 !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    color: var(--text) !important;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  html.ac-wb .divider { border-top: 1px solid var(--border); padding-top: 10px; }
+  html.ac-wb .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  html.ac-wb .muted { color: var(--muted); font-size: 12px; }
+  html.ac-wb .pill {
+    display: inline-flex; align-items: center;
+    padding: 2px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 600;
+    background: var(--surface-2); color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  html.ac-wb .pill.ok { background: rgba(46,204,113,0.16); border-color: rgba(46,204,113,0.4); color: var(--ok); }
+  html.ac-wb .pill.err { background: rgba(231,76,60,0.16); border-color: rgba(231,76,60,0.4); color: var(--danger); }
+
+  /* KPI Stats & Progress */
+  html.ac-wb .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  html.ac-wb .stat-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  html.ac-wb .stat { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+  html.ac-wb .stat .lbl { font-size: 11px; color: var(--muted); }
+  html.ac-wb .stat .val { font-size: 17px; font-weight: 700; margin-top: 2px; color: var(--text); }
+  html.ac-wb .prog-wrap { height: 10px; background: var(--surface-3); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+  html.ac-wb .prog-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transition: width 0.25s; }
+
+  /* Camera Viewport */
+  html.ac-wb .cam-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #0b0d12;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  html.ac-wb .cam-stage img, html.ac-wb .cam-stage video {
+    width: 100%; height: 100%; object-fit: contain; display: none; background: #000;
+  }
+  html.ac-wb .cam-overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; padding: 14px; text-align: center;
+    color: #9aa7bc; font-size: 12px;
+    background: radial-gradient(circle at center, rgba(28,34,46,0.55), rgba(11,13,18,0.92));
+  }
+  html.ac-wb .cam-overlay code {
+    color: #8ad8ff; font-size: 11px; word-break: break-all; max-width: 95%;
+  }
+
+  /* ACE Slots & File Lists */
+  html.ac-wb .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 8px; }
+  html.ac-wb .slot { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px; display: flex; flex-direction: column; gap: 6px; }
+  html.ac-wb .slot-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 12px; }
+  html.ac-wb .swatch { display: inline-block; width: 20px; height: 20px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.38); box-shadow: inset 0 0 0 1px rgba(0,0,0,0.28); flex-shrink: 0; }
+  html.ac-wb .ace-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  html.ac-wb .ace-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; }
+  html.ac-wb .file-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  html.ac-wb .file-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 7px 9px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; font-size: 12px;
+  }
+  html.ac-wb .url-box {
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; word-break: break-all;
+    padding: 8px; border-radius: 6px; background: var(--surface-3); border: 1px solid var(--border); color: var(--accent-2);
+  }
+  html.ac-wb .jog-grid { display: grid; grid-template-columns: repeat(3, minmax(74px, 1fr)); gap: 6px; max-width: 280px; }
+
+  html.ac-wb #toast {
+    position: fixed; right: 16px; bottom: 16px; z-index: 99;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--accent); padding: 9px 13px; border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45); display: none; max-width: 420px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-row">
+      <h1>Anycubic Workbench</h1>
+      <span id="connPill" class="pill">Disconnected</span>
+    </div>
+    <span id="modelMeta" class="muted">No LAN printer connected</span>
+  </div>
+  <div class="conn-bar">
+    <button onclick="send('discover')">Scan LAN</button>
+    <select id="discoveredSelect" onchange="pickDiscovered()" style="max-width:210px;"><option value="">Discovered printers...</option></select>
+    <input id="ipInput" placeholder="Printer LAN IP (e.g. 192.168.1.50)" style="width:185px" />
+    <button class="primary" onclick="connectIp()">Connect</button>
+    <button onclick="send('disconnect')">Disconnect</button>
+  </div>
+</header>
+
+<nav class="subtabs">
+  <button class="tab-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">Dashboard &amp; Camera</button>
+  <button class="tab-btn" data-tab="motion" onclick="switchTab('motion')">Motion &amp; Files</button>
+  <button class="tab-btn" data-tab="cloud" onclick="switchTab('cloud')">Anycubic Cloud <span id="cloudTabDot" class="pill" style="margin-left:4px;">OFF</span></button>
+</nav>
+
+<!-- TAB 1: DASHBOARD & CAMERA -->
+<div id="tab-dashboard" class="tab-panel active">
+  <div class="grid-2">
+    <div class="col-stack">
+      <!-- Camera Preview -->
+      <section class="card">
+        <h2>
+          <span>Camera Preview</span>
+          <span class="row">
+            <span id="camStatePill" class="pill">Stopped</span>
+            <button id="camPlayBtn" class="primary" onclick="startCamera()">&#9654; Play</button>
+            <button id="camStopBtn" onclick="stopCamera()" disabled>&#9632; Stop</button>
+          </span>
+        </h2>
+        <div class="cam-stage">
+          <img id="camImg" alt="Anycubic Camera Stream" />
+          <video id="camVideo" autoplay muted playsinline controls></video>
+          <iframe id="camPlayerFrame" style="display:none; width:100%; height:100%; border:0; background:#0d0f14;" allow="autoplay; encrypted-media"></iframe>
+          <div id="camOverlay" class="cam-overlay">
+            <div id="camOverlayTitle">Camera preview stopped</div>
+            <div id="camOverlayHint" class="muted">Click "&#9654; Play" to start live video (supports Anycubic Cloud WebRTC &amp; LAN HTTP-FLV / MJPEG).</div>
+            <code id="camOverlayUrl"></code>
+          </div>
+        </div>
+        <div class="row">
+          <select id="camModeSel" onchange="if(camActive && customCamUrl) renderCustomCameraUrl(customCamUrl)">
+            <option value="auto" selected>Mode: Auto (Cloud WebRTC / LAN FLV)</option>
+            <option value="mjpeg">Custom MJPEG (IMG)</option>
+            <option value="video">Custom Video (MP4/HTTP)</option>
+            <option value="snapshot">Custom Snapshot (1.5s)</option>
+          </select>
+          <input id="camUrlInput" placeholder="Optional custom stream URL (leave empty for native Cloud / LAN camera)" style="flex:1; min-width:180px;" />
+          <button onclick="applyCustomCamUrl()">Apply</button>
+          <button onclick="copyCameraUrl()">Copy URL</button>
+        </div>
+      </section>
+
+      <!-- Print Job & Speed -->
+      <section class="card">
+        <h2><span>Print Status</span> <span id="jobState" class="pill">IDLE</span></h2>
+        <div id="jobName" class="muted">Ready</div>
+        <div class="prog-wrap"><div id="progBar" class="prog-bar"></div></div>
+        <div class="stat-grid-3">
+          <div class="stat"><div class="lbl">Progress</div><div id="progVal" class="val">0%</div></div>
+          <div class="stat"><div class="lbl">Layer</div><div id="layerVal" class="val">0 / 0</div></div>
+          <div class="stat"><div class="lbl">Remaining</div><div id="remainVal" class="val">--</div></div>
+        </div>
+        <div class="row">
+          <button onclick="ctrl('pause')">Pause</button>
+          <button onclick="ctrl('resume')">Resume</button>
+          <button class="danger" onclick="ctrl('stop')">Stop</button>
+          <select id="speedSel" onchange="ctrl('speed', {mode: Number(this.value)})" style="margin-left:auto;">
+            <option value="1">Speed: Quiet</option>
+            <option value="2" selected>Speed: Standard</option>
+            <option value="3">Speed: Sport</option>
+            <option value="4">Speed: Ludicrous</option>
+          </select>
+        </div>
+        <div id="alertBox" class="muted"></div>
+      </section>
+    </div>
+
+    <div class="col-stack">
+      <!-- ACE Pro / Multi-Color Box (top-right for immediate visibility) -->
+      <section class="card">
+        <h2><span>ACE Pro / Multi-Color Box</span> <button onclick="send('refresh')">Refresh</button></h2>
+        <div id="slotsWrap" class="slots"><div class="muted">No ACE Pro slots reported yet.</div></div>
+        <div class="row divider">
+          <label class="muted">ACE Drying:</label>
+          <select id="dryBox"><option value="0">ACE 1</option><option value="1">ACE 2</option></select>
+          <input id="dryTemp" type="number" min="35" max="65" value="45" style="width:62px" title="Temp °C" />
+          <input id="dryDur" type="number" min="30" max="720" value="240" style="width:70px" title="Minutes" />
+          <button class="primary" onclick="ctrl('set_dry', {box_id:Number(el('dryBox').value), status:1, target_temp:Number(el('dryTemp').value), duration:Number(el('dryDur').value)})">Start Dry</button>
+          <button onclick="ctrl('set_dry', {box_id:Number(el('dryBox').value), status:0, target_temp:0, duration:0})">Stop Dry</button>
+        </div>
+        <div id="dryStatus" class="muted"></div>
+      </section>
+
+      <!-- Temperatures & Aux -->
+      <section class="card">
+        <h2><span>Temperatures &amp; Controls</span></h2>
+        <div class="stat-grid">
+          <div class="stat"><div class="lbl">Nozzle</div><div id="nozzleVal" class="val">0.0 / 0 °C</div></div>
+          <div class="stat"><div class="lbl">Hotbed</div><div id="bedVal" class="val">0.0 / 0 °C</div></div>
+        </div>
+        <div class="row">
+          <input id="nozzleInput" type="number" min="0" max="320" value="210" style="width:74px" />
+          <button onclick="ctrl('temp', {heater:'nozzle', value:Number(el('nozzleInput').value)})">Set Nozzle</button>
+          <input id="bedInput" type="number" min="0" max="120" value="60" style="width:74px" />
+          <button onclick="ctrl('temp', {heater:'bed', value:Number(el('bedInput').value)})">Set Bed</button>
+        </div>
+        <div class="row">
+          <span class="muted">Presets:</span>
+          <button onclick="preheat(210,60)">PLA (210/60)</button>
+          <button onclick="preheat(240,75)">PETG (240/75)</button>
+          <button onclick="preheat(260,100)">ABS (260/100)</button>
+          <button onclick="preheat(0,0)">Cooldown</button>
+        </div>
+        <div class="row divider">
+          <label class="muted">Fan %</label>
+          <input id="fanInput" type="number" min="0" max="100" value="0" style="width:66px" />
+          <button onclick="ctrl('fan', {value:Number(el('fanInput').value)})">Set Fan</button>
+          <button onclick="toggleLight()">Light: <span id="lightLbl">ON</span></button>
+          <button onclick="ctrl('auto_level')">Auto Level</button>
+          <button onclick="ctrl('airpure', {status:1})">AirPurifier ON</button>
+        </div>
+        <div class="row">
+          <label class="muted">Z-Offset (mm)</label>
+          <input id="zoffInput" type="number" step="0.01" value="0.00" style="width:78px" />
+          <button onclick="ctrl('z_offset', {offset:Number(el('zoffInput').value)})">Apply Z-Offset</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 2: MOTION & FILES -->
+<div id="tab-motion" class="tab-panel">
+  <div class="grid-2">
+    <section class="card">
+      <h2><span>Motion &amp; Extruder</span></h2>
+      <div class="row">
+        <button onclick="ctrl('home', {axis:'XYZ'})">Home XYZ</button>
+        <button onclick="ctrl('home', {axis:'XY'})">Home XY</button>
+        <button onclick="ctrl('home', {axis:'Z'})">Home Z</button>
+        <button onclick="ctrl('motor_off')">Motors Off</button>
+        <select id="stepSel" style="margin-left:auto;">
+          <option value="1">Step: 1 mm</option>
+          <option value="10" selected>Step: 10 mm</option>
+          <option value="50">Step: 50 mm</option>
+        </select>
+      </div>
+      <div class="row">
+        <div class="jog-grid">
+          <span></span><button onclick="jog('Y',1)">Y+</button><button onclick="jog('Z',1)">Z+</button>
+          <button onclick="jog('X',-1)">X-</button><button onclick="ctrl('home',{axis:'XY'})">Home</button><button onclick="jog('X',1)">X+</button>
+          <span></span><button onclick="jog('Y',-1)">Y-</button><button onclick="jog('Z',-1)">Z-</button>
+        </div>
+        <div class="col-stack" style="margin-left:12px;">
+          <button onclick="ctrl('extrude', {dir:'extrude', dist:15})">Extrude 15 mm</button>
+          <button onclick="ctrl('extrude', {dir:'retract', dist:15})">Retract 15 mm</button>
+        </div>
+      </div>
+      <div class="divider">
+        <div class="muted" style="margin-bottom:6px;">Custom G-code console:</div>
+        <textarea id="gcodeBox" rows="4" style="width:100%;" placeholder="Enter G-code commands to run on printer (e.g. G28)"></textarea>
+        <div class="row" style="margin-top:8px;">
+          <button class="primary" onclick="send('run_gcode', {gcode: el('gcodeBox').value})">Run G-code</button>
+          <button onclick="el('gcodeBox').value=''">Clear</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Printer Files (LAN)</span>
+        <span class="row">
+          <button onclick="ctrl('list_files', {source:'local'})">Local</button>
+          <button onclick="ctrl('list_files', {source:'udisk'})">USB</button>
+          <button onclick="ctrl('list_files', {source:'video'})">Video</button>
+        </span>
+      </h2>
+      <div id="filesList" class="file-list"><div class="muted">Click Local, USB, or Video to list files on the connected LAN printer.</div></div>
+    </section>
+  </div>
+</div>
+
+<!-- TAB 3: ANYCUBIC CLOUD -->
+<div id="tab-cloud" class="tab-panel">
+  <div class="grid-2">
+    <div class="col-stack">
+      <!-- Cloud Account Login -->
+      <section class="card">
+        <h2><span>Anycubic Cloud Account</span> <span id="cloudPill" class="pill">Not signed in</span></h2>
+        <div class="row">
+          <label class="muted">Region:</label>
+          <select id="cloudRegion" onchange="requestOauthUrl()">
+            <option value="en">Overseas (EN)</option>
+            <option value="cn">Mainland (CN)</option>
+          </select>
+          <button id="cloudAutoLoginBtn" class="primary" onclick="startBrowserCloudLogin()">Sign In with Browser</button>
+          <button id="cloudCancelLoginBtn" style="display:none;" onclick="cancelBrowserCloudLogin()">Cancel</button>
+          <button class="danger" onclick="send('cloud_logout')" style="margin-left:auto;">Sign Out</button>
+        </div>
+        <div id="cloudOauthBanner" class="stat" style="display:none; font-size:12px;"></div>
+
+        <details class="divider">
+          <summary class="muted" style="cursor:pointer;">Browser did not open? Copy the login link</summary>
+          <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
+            <div class="muted">Click <b>Sign In with Browser</b> first, then open this link manually. The sign-in is completed automatically by the registered acnext:// handler.</div>
+            <div id="cloudOauthUrlBox" class="url-box">Loading OAuth URL...</div>
+            <div class="row">
+              <button onclick="copyOauthUrl()">Copy Login Link</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Cloud Printers List -->
+      <section class="card">
+        <h2><span>Cloud Printers</span> <button onclick="send('cloud_printers')">Refresh List</button></h2>
+        <div id="cloudList" class="file-list"><div class="muted">Sign in above and click "List Printers" to view printers bound to your Anycubic Cloud account.</div></div>
+      </section>
+    </div>
+
+    <div class="col-stack">
+      <!-- Selected Cloud Printer Status & Remote Print -->
+      <section class="card">
+        <h2><span>Cloud Print &amp; Controls</span></h2>
+        <div class="row">
+          <span id="cloudSelectedMeta" class="muted" style="flex:1;">No cloud printer selected.</span>
+          <button onclick="refreshCloudStatus()">Refresh Status</button>
+          <button onclick="cloudCtrl('pause')">Pause</button>
+          <button onclick="cloudCtrl('resume')">Resume</button>
+          <button class="danger" onclick="cloudCtrl('stop')">Stop</button>
+        </div>
+        <div id="cloudStatusBox" class="stat" style="font-size:12px;">Select a printer to inspect Cloud status.</div>
+        <div id="cloudAceSlots" class="ace-chips"></div>
+
+        <div class="divider row">
+          <span class="muted">Extra options for OrcaSlicer Print Plate:</span>
+          <label class="muted"><input id="defVibCali" type="checkbox" onchange="savePrintDefaults()" /> Vibration Comp</label>
+          <label class="muted"><input id="defAiDetect" type="checkbox" onchange="savePrintDefaults()" /> AI Detection</label>
+        </div>
+
+        <div class="divider" style="display:flex; flex-direction:column; gap:8px;">
+          <div class="row">
+            <label class="muted">File (.gcode / .gcode.3mf):</label>
+            <input id="cloudFileInput" type="file" accept=".gcode,.3mf" style="flex:1;" />
+          </div>
+          <div class="row">
+            <label class="muted"><input id="cloudAutoLevel" type="checkbox" checked /> Auto Leveling</label>
+            <label class="muted"><input id="cloudVibCali" type="checkbox" /> Vibration Comp</label>
+            <label class="muted"><input id="cloudFlowCali" type="checkbox" /> Flow Calibration</label>
+            <label class="muted"><input id="cloudTimelapse" type="checkbox" /> Timelapse</label>
+          </div>
+          <div class="row">
+            <button id="cloudUploadPrintBtn" class="primary" onclick="startCloudUpload(true)">Upload &amp; Print (Cloud)</button>
+            <button id="cloudUploadOnlyBtn" onclick="startCloudUpload(false)">Upload Only</button>
+          </div>
+          <div id="cloudUploadProgWrap" class="prog-wrap" style="display:none;"><div id="cloudUploadProgBar" class="prog-bar"></div></div>
+          <div id="cloudUploadStatus" class="muted"></div>
+        </div>
+      </section>
+
+      <!-- Cloud Storage Files -->
+      <section class="card">
+        <h2><span>Cloud Storage Files</span> <button onclick="send('cloud_files')">Load Cloud Files</button></h2>
+        <div id="cloudFilesList" class="file-list"><div class="muted">Click "Load Cloud Files" to view files stored in your Anycubic Cloud account.</div></div>
+      </section>
+
+      <!-- Cloud Diagnostic Log -->
+      <section class="card">
+        <h2>
+          <span>Cloud Diagnostic Log</span>
+          <span class="row">
+            <button onclick="copyCloudLogs()">Copy Log</button>
+            <button onclick="send('cloud_logs_clear')">Clear</button>
+          </span>
+        </h2>
+        <pre id="cloudLogBox" class="url-box" style="margin:0; max-height:180px; overflow-y:auto; white-space:pre-wrap; color:var(--muted);">No Cloud events logged yet.</pre>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const el = (id) => document.getElementById(id);
+let currentLight = 1;
+let selectedCloudPrinterId = 0;
+let selectedCloudPrinterName = '';
+let cloudBusy = false;
+let currentOauthUrl = '';
+let printerCamUrl = '';
+let customCamUrl = '';
+let camActive = false;
+let camSessionSeq = 0;
+let snapshotTimer = null;
+let pendingPlayerPayload = null;
+let playerFrameReady = false;
+
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function jsArg(v) {
+  return JSON.stringify(v).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '\\u003c');
+}
+function toast(msg) {
+  const t = el('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3800);
+}
+function copyText(txt, okMsg) {
+  if (!txt) { toast('Nothing to copy.'); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => toast(okMsg)).catch(() => fallbackCopy(txt, okMsg));
+  } else {
+    fallbackCopy(txt, okMsg);
+  }
+}
+function fallbackCopy(txt, okMsg) {
+  const ta = document.createElement('textarea');
+  ta.value = txt;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  toast(okMsg);
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+  document.querySelectorAll('nav.subtabs .tab-btn').forEach((b) => b.classList.remove('active'));
+  const panel = el('tab-' + name);
+  const btn = document.querySelector(`nav.subtabs .tab-btn[data-tab="${name}"]`);
+  if (panel) panel.classList.add('active');
+  if (btn) btn.classList.add('active');
+}
+
+function send(action, data = {}) {
+  if (window.orca && typeof window.orca.postMessage === 'function') {
+    window.orca.postMessage({ action, ...data });
+  } else {
+    toast('OrcaSlicer IPC bridge not detected');
+  }
+}
+
+function ctrl(command, params = {}) { send('control', { command, ...params }); }
+function connectIp() { const ip = el('ipInput').value.trim(); if (ip) send('connect', { ip }); }
+function pickDiscovered() { const ip = el('discoveredSelect').value; if (ip) { el('ipInput').value = ip; send('connect', { ip }); } }
+function preheat(n, b) { ctrl('temp', { heater: 'nozzle', value: n }); ctrl('temp', { heater: 'bed', value: b }); }
+function toggleLight() { currentLight = currentLight ? 0 : 1; ctrl('light', { status: currentLight }); }
+function jog(axis, sign) { const d = Number(el('stepSel').value) * sign; ctrl('jog', { axis, delta: d }); }
+
+function formatSeconds(sec) {
+  const s = Number(sec || 0);
+  if (s <= 0) return '--';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+// --- Camera Preview (Cloud AWS KVS WebRTC + Agora WebRTC + LAN HTTP-FLV + Custom MJPEG) ---
+function activeCameraUrl() {
+  return (customCamUrl || printerCamUrl || '').trim();
+}
+function setCamButtonsState(state, label) {
+  const pill = el('camStatePill');
+  const playBtn = el('camPlayBtn');
+  const stopBtn = el('camStopBtn');
+  pill.textContent = label || state;
+  pill.className = state === 'live' ? 'pill ok' : (state === 'error' ? 'pill err' : 'pill');
+  if (playBtn) playBtn.disabled = (state === 'connecting' || state === 'live');
+  if (stopBtn) stopBtn.disabled = (state === 'stopped');
+}
+function clearSnapshotTimer() {
+  if (snapshotTimer) { clearInterval(snapshotTimer); snapshotTimer = null; }
+}
+function teardownActivePlayers() {
+  clearSnapshotTimer();
+  pendingPlayerPayload = null;
+  const frame = el('camPlayerFrame');
+  if (frame) {
+    try {
+      if (frame.contentWindow) {
+        frame.contentWindow.postMessage({ target: 'anycubic-cam-player', action: 'stop' }, '*');
+      }
+    } catch (_) {}
+    frame.style.display = 'none';
+  }
+  const vid = el('camVideo');
+  const img = el('camImg');
+  if (vid) {
+    try { vid.pause(); } catch (_) {}
+    vid.srcObject = null;
+    vid.removeAttribute('src');
+    vid.load();
+  }
+  if (img) {
+    img.onerror = null;
+    img.removeAttribute('src');
+  }
+}
+function showCamOverlay(title, hint, urlText = '') {
+  el('camImg').style.display = 'none';
+  el('camVideo').style.display = 'none';
+  const frame = el('camPlayerFrame');
+  if (frame) frame.style.display = 'none';
+  el('camOverlay').style.display = 'flex';
+  el('camOverlayTitle').textContent = title;
+  el('camOverlayHint').textContent = hint;
+  el('camOverlayUrl').textContent = urlText;
+}
+function launchInSecurePlayer(playerUrl, payload) {
+  const frame = el('camPlayerFrame');
+  if (!frame || !playerUrl) return;
+  pendingPlayerPayload = payload;
+  el('camImg').style.display = 'none';
+  el('camVideo').style.display = 'none';
+  if (frame.getAttribute('src') !== playerUrl) {
+    playerFrameReady = false;
+    frame.src = playerUrl;
+  } else if (playerFrameReady && frame.contentWindow) {
+    frame.contentWindow.postMessage(Object.assign({ target: 'anycubic-cam-player', action: 'play' }, payload), '*');
+    pendingPlayerPayload = null;
+  }
+}
+window.addEventListener('message', (ev) => {
+  const msg = ev.data || {};
+  if (msg.source !== 'anycubic-cam-player') return;
+  const frame = el('camPlayerFrame');
+  if (msg.type === 'ready') {
+    playerFrameReady = true;
+    if (pendingPlayerPayload && camActive && frame && frame.contentWindow) {
+      frame.contentWindow.postMessage(Object.assign({ target: 'anycubic-cam-player', action: 'play' }, pendingPlayerPayload), '*');
+      pendingPlayerPayload = null;
+    }
+    return;
+  }
+  if (!camActive) return;
+  if (msg.type === 'status') {
+    setCamButtonsState('connecting', 'Connecting...');
+    showCamOverlay(msg.title || 'Connecting...', msg.hint || '');
+  } else if (msg.type === 'live') {
+    el('camOverlay').style.display = 'none';
+    if (frame) frame.style.display = 'block';
+    setCamButtonsState('live', msg.label || 'LIVE');
+  } else if (msg.type === 'error') {
+    setCamButtonsState('error', 'Error');
+    showCamOverlay(msg.title || 'Camera failed', msg.hint || 'Could not play camera stream.');
+  }
+});
+
+function renderCustomCameraUrl(url) {
+  teardownActivePlayers();
+  const low = url.toLowerCase();
+  const mode = el('camModeSel').value;
+  const img = el('camImg');
+  const vid = el('camVideo');
+
+  if (low.startsWith('rtsp://')) {
+    setCamButtonsState('live', 'RTSP (Device Tab)');
+    showCamOverlay('RTSP Stream Configured', 'OrcaSlicer plays this RTSP stream natively in the Device tab.', url);
+    return;
+  }
+  if (mode === 'auto' && /(\.flv|\/flv)(\?|$)/i.test(low)) {
+    const snapBase = (window._playerUrl || '').trim();
+    if (snapBase) {
+      launchInSecurePlayer(snapBase, { mode: 'lan_flv', url });
+      return;
+    }
+  }
+  const isSnapshot = mode === 'snapshot' || (mode === 'auto' && /(\.jpe?g|snapshot|capture)(\?|$)/i.test(low));
+  const isMjpeg = mode === 'mjpeg' || (mode === 'auto' && /(mjpg|mjpeg|action=stream|webcam|:8080)/i.test(low));
+  setCamButtonsState('live', 'LIVE (Custom)');
+
+  if (isSnapshot) {
+    vid.style.display = 'none';
+    el('camOverlay').style.display = 'none';
+    img.style.display = 'block';
+    const loadFrame = () => {
+      const sep = url.includes('?') ? '&' : '?';
+      img.src = `${url}${sep}_t=${Date.now()}`;
+    };
+    img.onerror = () => { setCamButtonsState('error', 'Error'); showCamOverlay('Snapshot load failed', 'Check camera URL.', url); };
+    loadFrame();
+    snapshotTimer = setInterval(loadFrame, 1500);
+    return;
+  }
+  if (isMjpeg) {
+    vid.style.display = 'none';
+    el('camOverlay').style.display = 'none';
+    img.style.display = 'block';
+    img.onerror = () => { setCamButtonsState('error', 'Error'); showCamOverlay('MJPEG stream unavailable', 'Check camera URL.', url); };
+    img.src = url;
+    return;
+  }
+  img.style.display = 'none';
+  el('camOverlay').style.display = 'none';
+  vid.style.display = 'block';
+  vid.onerror = () => { setCamButtonsState('error', 'Error'); showCamOverlay('Video stream unavailable', 'Check custom stream URL.', url); };
+  vid.src = url;
+  vid.play().catch(() => {});
+}
+
+function startCamera() {
+  camActive = true;
+  const seq = ++camSessionSeq;
+  teardownActivePlayers();
+  if (customCamUrl) {
+    renderCustomCameraUrl(customCamUrl);
+    return;
+  }
+  setCamButtonsState('connecting', 'Connecting...');
+  showCamOverlay('Starting camera stream...', 'Requesting live stream from Anycubic printer...');
+  send('camera_play', { seq });
+}
+function stopCamera() {
+  camActive = false;
+  camSessionSeq++;
+  teardownActivePlayers();
+  send('camera_stop');
+  setCamButtonsState('stopped', 'Stopped');
+  showCamOverlay('Camera preview stopped', 'Click "\u25B6 Play" to start live video.');
+}
+function applyCustomCamUrl() {
+  customCamUrl = el('camUrlInput').value.trim();
+  send('set_camera_url', { url: customCamUrl });
+  if (camActive) startCamera();
+}
+function copyCameraUrl() {
+  copyText(activeCameraUrl(), 'Camera URL copied to clipboard.');
+}
+
+// --- Cloud Helpers ---
+function requestOauthUrl() {
+  send('cloud_get_oauth_url', { region: el('cloudRegion').value });
+}
+function startBrowserCloudLogin() {
+  el('cloudAutoLoginBtn').disabled = true;
+  el('cloudCancelLoginBtn').style.display = 'inline-block';
+  el('cloudOauthBanner').style.display = 'block';
+  el('cloudOauthBanner').textContent = 'Opening browser for Anycubic Cloud sign-in...';
+  send('cloud_oauth_browser_login', { region: el('cloudRegion').value });
+}
+function cancelBrowserCloudLogin() {
+  send('cloud_oauth_cancel');
+  el('cloudAutoLoginBtn').disabled = false;
+  el('cloudCancelLoginBtn').style.display = 'none';
+  el('cloudOauthBanner').style.display = 'none';
+}
+function copyOauthUrl() {
+  copyText(currentOauthUrl, 'Login link copied! Open it in your browser to sign in.');
+}
+function copyCloudLogs() {
+  copyText(el('cloudLogBox').textContent || '', 'Cloud diagnostic log copied to clipboard.');
+}
+function selectCloudPrinter(printerId, printerName) {
+  selectedCloudPrinterId = Number(printerId || 0);
+  selectedCloudPrinterName = String(printerName || '');
+  updateCloudSelectedMeta();
+  send('cloud_select_printer', { printer_id: selectedCloudPrinterId, printer_name: selectedCloudPrinterName });
+  refreshCloudStatus();
+}
+function updateCloudSelectedMeta() {
+  el('cloudSelectedMeta').textContent = selectedCloudPrinterId > 0
+    ? `Selected: ${selectedCloudPrinterName || 'Printer'} (#${selectedCloudPrinterId})`
+    : 'No cloud printer selected.';
+}
+function refreshCloudStatus() {
+  if (!selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
+  send('cloud_printer_status', { printer_id: selectedCloudPrinterId });
+}
+function cloudCtrl(command) {
+  if (!selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
+  send('cloud_control', { printer_id: selectedCloudPrinterId, command });
+}
+function savePrintDefaults() {
+  send('set_print_defaults', {
+    vibration_compensation: !!el('defVibCali').checked,
+    ai_detect: !!el('defAiDetect').checked,
+  });
+}
+function getCloudTaskSettings() {
+  return {
+    auto_leveling: !!el('cloudAutoLevel').checked,
+    vibration_compensation: !!el('cloudVibCali').checked,
+    flow_calibration: !!el('cloudFlowCali').checked,
+    timelapse: !!el('cloudTimelapse').checked,
+    ai_detect: !!el('defAiDetect').checked,
+  };
+}
+function bytesToBase64(uint8) {
+  let binary = '';
+  const step = 8192;
+  for (let i = 0; i < uint8.length; i += step) {
+    binary += String.fromCharCode.apply(null, uint8.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+function setCloudUploadProgress(pct, message, showBar = true) {
+  el('cloudUploadProgWrap').style.display = showBar ? 'block' : 'none';
+  el('cloudUploadProgBar').style.width = `${Math.max(0, Math.min(100, Number(pct || 0)))}%`;
+  el('cloudUploadStatus').textContent = message || '';
+}
+async function startCloudUpload(startAfter) {
+  if (cloudBusy) { toast('Cloud upload already in progress.'); return; }
+  const input = el('cloudFileInput');
+  const file = input && input.files && input.files[0];
+  if (!file) { toast('Choose a .gcode or .gcode.3mf file first.'); return; }
+  if (startAfter && !selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
+
+  cloudBusy = true;
+  el('cloudUploadPrintBtn').disabled = true;
+  el('cloudUploadOnlyBtn').disabled = true;
+  const uploadId = `cu_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    setCloudUploadProgress(2, `Reading ${file.name}...`, true);
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const chunkSize = 262144;
+    const totalChunks = Math.max(1, Math.ceil(bytes.length / chunkSize));
+    send('cloud_upload_begin', { upload_id: uploadId, filename: file.name, size: bytes.length, total_chunks: totalChunks });
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = bytes.subarray(i * chunkSize, Math.min(bytes.length, (i + 1) * chunkSize));
+      send('cloud_upload_chunk', { upload_id: uploadId, index: i, b64: bytesToBase64(slice) });
+      const pct = Math.round(((i + 1) / totalChunks) * 35);
+      setCloudUploadProgress(pct, `Transferring ${file.name} (${i + 1}/${totalChunks})...`, true);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    send('cloud_upload_finish', {
+      upload_id: uploadId,
+      printer_id: selectedCloudPrinterId,
+      start_after: !!startAfter,
+      task_settings: getCloudTaskSettings(),
+    });
+  } catch (err) {
+    cloudBusy = false;
+    el('cloudUploadPrintBtn').disabled = false;
+    el('cloudUploadOnlyBtn').disabled = false;
+    setCloudUploadProgress(0, `Error: ${err}`, false);
+    toast(`Cloud upload error: ${err}`);
+  }
+}
+function cloudPrintExisting(fileId, fileName) {
+  if (!selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
+  send('cloud_print_file', {
+    printer_id: selectedCloudPrinterId,
+    file_id: fileId,
+    filename: fileName,
+    task_settings: getCloudTaskSettings(),
+  });
+}
+
+// --- Telemetry Rendering ---
+function renderTelemetry(t) {
+  if (!t) return;
+  const isCloud = t.connection_mode === 'cloud';
+  const pill = el('connPill');
+  pill.textContent = t.connected ? (isCloud ? 'Connected (Cloud)' : 'Connected (LAN)') : (isCloud ? 'Offline (Cloud)' : 'Disconnected');
+  pill.className = 'pill ' + (t.connected ? 'ok' : 'err');
+  const titlePart = t.device_name && t.model && t.device_name !== t.model ? `${t.device_name} · ${t.model}` : (t.model || t.device_name || 'Anycubic');
+  el('modelMeta').textContent = `${titlePart} (${t.ip || '-'}) ${t.firmware ? '· FW ' + t.firmware : ''}`;
+  if (!isCloud && t.ip && !el('ipInput').value) el('ipInput').value = t.ip;
+  el('jobState').textContent = String(t.state || 'idle').toUpperCase();
+  el('jobName').textContent = t.job_name || 'Ready';
+  const pct = Number(t.progress || 0);
+  el('progBar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  el('progVal').textContent = `${pct}%`;
+  el('layerVal').textContent = `${t.curr_layer || 0} / ${t.total_layers || 0}`;
+  el('remainVal').textContent = formatSeconds(t.remain_time);
+  el('nozzleVal').textContent = `${Number(t.nozzle_temp || 0).toFixed(1)} / ${Number(t.target_nozzle_temp || 0).toFixed(0)} °C`;
+  el('bedVal').textContent = `${Number(t.bed_temp || 0).toFixed(1)} / ${Number(t.target_bed_temp || 0).toFixed(0)} °C`;
+  currentLight = Number(t.light || 0);
+  el('lightLbl').textContent = currentLight ? 'ON' : 'OFF';
+  el('alertBox').textContent = t.last_error ? `Alert (${t.last_error_code}): ${t.last_error}` : '';
+
+  const newCamUrl = String(t.camera_url || '').trim();
+  if (newCamUrl && newCamUrl !== printerCamUrl) {
+    printerCamUrl = newCamUrl;
+  }
+
+  const slots = t.filaments || [];
+  const wrap = el('slotsWrap');
+  const cloudAce = el('cloudAceSlots');
+  if (!slots.length) {
+    wrap.innerHTML = '<div class="muted">No ACE Pro slots reported yet.</div>';
+    if (cloudAce) cloudAce.innerHTML = '';
+  } else {
+    wrap.innerHTML = slots.map((s) => {
+      const col = escHtml(s.color || '#afafaf');
+      const title = s.source === 'external' ? 'External' : `ACE ${(s.box_id >= 0 ? s.box_id + 1 : 1)} Slot ${s.box_slot + 1}`;
+      return `<div class="slot" style="border-top:4px solid ${col} !important;">
+        <div class="slot-head"><span class="swatch" style="background-color:${col} !important;"></span><span>${escHtml(title)}</span>${s.loaded ? '<span class="pill ok" style="margin-left:auto;">Loaded</span>' : ''}</div>
+        <div class="muted"><b>${escHtml(s.type || '?')}</b> &middot; ${escHtml(s.brand || 'Anycubic')} &middot; <code>${col.toUpperCase()}</code></div>
+        <div class="row">
+          <button onclick='ctrl("feed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}, type:${jsArg(s.type)}})'>Feed</button>
+          <button onclick='ctrl("unfeed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}})'>Retract</button>
+        </div>
+      </div>`;
+    }).join('');
+    if (cloudAce) {
+      cloudAce.innerHTML = slots.map((s) => {
+        const col = escHtml(s.color || '#afafaf');
+        const label = s.source === 'external' ? 'Ext' : `A${(s.box_id >= 0 ? s.box_id * 4 : 0) + s.box_slot + 1}`;
+        return `<div class="ace-chip" style="border-left:4px solid ${col} !important;">
+          <span class="swatch" style="width:16px;height:16px;background-color:${col} !important;"></span>
+          <span><b>${escHtml(label)}</b> ${escHtml(s.type || '?')}</span>
+          <span class="muted">${col.toUpperCase()}</span>
+        </div>`;
+      }).join('');
+    }
+  }
+  if (isCloud) {
+    const cParts = [
+      `State: ${String(t.state || 'idle').toUpperCase()}`,
+      `Progress: ${pct}% (${t.curr_layer || 0}/${t.total_layers || 0})`,
+      `Nozzle: ${Number(t.nozzle_temp || 0).toFixed(1)} / ${Number(t.target_nozzle_temp || 0).toFixed(0)}°C`,
+      `Bed: ${Number(t.bed_temp || 0).toFixed(1)} / ${Number(t.target_bed_temp || 0).toFixed(0)}°C`,
+    ];
+    if (slots.length) cParts.push(`ACE/Spools: ${slots.length}`);
+    el('cloudStatusBox').textContent = cParts.join(' | ');
+  }
+
+  const dry = t.drying_status || [];
+  el('dryStatus').textContent = dry.length
+    ? dry.map((d) => `ACE ${d.box_id + 1}: ${d.status ? 'DRYING ' + d.target_temp + '°C (' + d.remain_time + 'm left)' : 'Idle'}`).join(' | ')
+    : '';
+
+  const files = (t.files && ((t.files.local && t.files.local.length) ? t.files.local : ((t.files.udisk && t.files.udisk.length) ? t.files.udisk : t.files.video))) || [];
+  if (files.length) {
+    el('filesList').innerHTML = files.map((f) => {
+      const fn = typeof f === 'string' ? f : (f.filename || f.name || JSON.stringify(f));
+      return `<div class="file-item"><span>${escHtml(fn)}</span><span class="row">
+        <button class="primary" onclick='ctrl("print_file", {filename:${jsArg(fn)}})'>Print</button>
+        <button class="danger" onclick='ctrl("delete_file", {filename:${jsArg(fn)}, source:"local"})'>Del</button>
+      </span></div>`;
+    }).join('');
+  }
+}
+
+function handleMessage(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'telemetry') renderTelemetry(msg.data);
+  else if (msg.type === 'toast') toast(msg.message || '');
+  else if (msg.type === 'oauth_url') {
+    currentOauthUrl = msg.url || '';
+    el('cloudOauthUrlBox').textContent = currentOauthUrl;
+  } else if (msg.type === 'oauth_status') {
+    const waiting = Boolean(msg.waiting);
+    el('cloudAutoLoginBtn').disabled = waiting;
+    el('cloudCancelLoginBtn').style.display = waiting ? 'inline-block' : 'none';
+    const banner = el('cloudOauthBanner');
+    banner.style.display = msg.message ? 'block' : 'none';
+    banner.textContent = msg.message || '';
+    if (!waiting && msg.message) toast(msg.message);
+  } else if (msg.type === 'camera_config') {
+    customCamUrl = String(msg.custom_camera_url || '').trim();
+    if (customCamUrl) el('camUrlInput').value = customCamUrl;
+    renderCameraView();
+  } else if (msg.type === 'print_defaults') {
+    if (el('defVibCali')) el('defVibCali').checked = Boolean(msg.vibration_compensation);
+    if (el('defAiDetect')) el('defAiDetect').checked = Boolean(msg.ai_detect);
+  } else if (msg.type === 'discovered') {
+    const sel = el('discoveredSelect');
+    const list = msg.printers || [];
+    sel.innerHTML = '<option value="">Discovered (' + list.length + ')</option>' +
+      list.map((p) => `<option value="${escHtml(p.ip)}">${escHtml(p.dev_name)} (${escHtml(p.ip)})</option>`).join('');
+    if (list.length) toast(`Found ${list.length} Anycubic printer(s) on LAN`);
+  } else if (msg.type === 'cloud_state') {
+    const pill = el('cloudPill');
+    const dot = el('cloudTabDot');
+    if (msg.configured) {
+      const reg = String(msg.region || 'en').toUpperCase();
+      pill.textContent = msg.user_name ? `${msg.user_name} (${reg})` : `Signed in (${reg})`;
+      pill.className = 'pill ok';
+      dot.textContent = 'ON';
+      dot.className = 'pill ok';
+    } else {
+      pill.textContent = 'Not signed in';
+      pill.className = 'pill';
+      dot.textContent = 'OFF';
+      dot.className = 'pill';
+    }
+    if (msg.region) el('cloudRegion').value = msg.region;
+    selectedCloudPrinterId = Number(msg.printer_id || 0);
+    selectedCloudPrinterName = String(msg.printer_name || '');
+    updateCloudSelectedMeta();
+  } else if (msg.type === 'cloud_printers') {
+    const list = msg.printers || [];
+    el('cloudList').innerHTML = list.length
+      ? list.map((p) => {
+          const pid = Number(p.id || p.printer_id || 0);
+          const pname = String(p.name || p.printer_name || p.device_name || 'Printer');
+          const model = String(p.model || p.machine_name || '');
+          const online = Boolean(p.online || p.device_status === 1 || p.status === 1);
+          const active = pid > 0 && pid === selectedCloudPrinterId;
+          return `<div class="file-item">
+            <span><b>${escHtml(pname)}</b> (#${pid}) ${model ? '&middot; ' + escHtml(model) : ''}</span>
+            <span class="row">
+              <span class="pill ${online ? 'ok' : ''}">${online ? 'Online' : 'Offline'}</span>
+              <button class="${active ? 'primary' : ''}" onclick='selectCloudPrinter(${pid}, ${jsArg(pname)})'>${active ? 'Selected' : 'Select'}</button>
+            </span>
+          </div>`;
+        }).join('')
+      : '<div class="muted">No printers returned.</div>';
+  } else if (msg.type === 'cloud_printer_status') {
+    if (msg.telemetry) {
+      renderTelemetry(msg.telemetry);
+    } else {
+      const info = (msg.detail && msg.detail.info) || {};
+      const state = info.status || info.print_status || info.state || (info.online ? 'ONLINE' : 'UNKNOWN');
+      const prog = info.progress ?? info.print_progress ?? '';
+      const nTemp = info.nozzle_temp ?? info.curr_nozzle_temp ?? '';
+      const nTgt = info.target_nozzle_temp ?? '';
+      const bTemp = info.hotbed_temp ?? info.curr_hotbed_temp ?? '';
+      const bTgt = info.target_hotbed_temp ?? '';
+      const mcb = msg.detail && msg.detail.multi_color_box;
+      const parts = [];
+      if (state !== '') parts.push(`State: ${state}`);
+      if (prog !== '') parts.push(`Progress: ${prog}%`);
+      if (nTemp !== '') parts.push(`Nozzle: ${nTemp}${nTgt !== '' ? ' / ' + nTgt : ''}°C`);
+      if (bTemp !== '') parts.push(`Bed: ${bTemp}${bTgt !== '' ? ' / ' + bTgt : ''}°C`);
+      if (mcb) parts.push('ACE Pro: detected');
+      el('cloudStatusBox').textContent = parts.length ? parts.join(' | ') : 'Cloud printer status updated.';
+    }
+  } else if (msg.type === 'cloud_files') {
+    const files = msg.files || [];
+    el('cloudFilesList').innerHTML = files.length
+      ? files.map((f) => {
+          const fid = f.id ?? f.file_id ?? f.gcode_id ?? '';
+          const fname = String(f.name || f.filename || f.old_filename || `File #${fid}`);
+          return `<div class="file-item">
+            <span>${escHtml(fname)}</span>
+            <button class="primary" onclick='cloudPrintExisting(${jsArg(fid)}, ${jsArg(fname)})'>Print</button>
+          </div>`;
+        }).join('')
+      : '<div class="muted">No cloud files found.</div>';
+  } else if (msg.type === 'cloud_logs') {
+    const lines = msg.lines || [];
+    el('cloudLogBox').textContent = lines.length ? lines.join('\n') : 'No Cloud events logged yet.';
+    el('cloudLogBox').scrollTop = el('cloudLogBox').scrollHeight;
+  } else if (msg.type === 'cloud_log_line') {
+    const box = el('cloudLogBox');
+    const prev = box.textContent === 'No Cloud events logged yet.' ? '' : box.textContent;
+    box.textContent = prev ? (prev + '\n' + msg.line) : msg.line;
+    box.scrollTop = box.scrollHeight;
+  } else if (msg.type === 'camera_stream_config') {
+    if (!camActive) return;
+    if (msg.player_url) window._playerUrl = msg.player_url;
+    if (msg.mode === 'cloud_webrtc' && msg.creds && msg.player_url) {
+      launchInSecurePlayer(msg.player_url, { mode: 'cloud_webrtc', creds: msg.creds });
+    } else if (msg.mode === 'lan_flv' && msg.url) {
+      printerCamUrl = msg.url;
+      if (/(\.flv|\/flv)(\?|$)/i.test(msg.url) && msg.player_url) {
+        launchInSecurePlayer(msg.player_url, { mode: 'lan_flv', url: msg.url });
+      } else {
+        renderCustomCameraUrl(msg.url);
+      }
+    }
+  } else if (msg.type === 'camera_error') {
+    if (!camActive) return;
+    setCamButtonsState('error', 'Error');
+    showCamOverlay('Camera unavailable', String(msg.message || 'Could not start camera stream.'));
+  } else if (msg.type === 'camera_command') {
+    if (msg.command === 'play' && !camActive) startCamera();
+    else if (msg.command === 'stop' && camActive) stopCamera();
+  } else if (msg.type === 'cloud_upload_progress') {
+    const pct = Number(msg.pct || 0);
+    setCloudUploadProgress(pct, msg.message || '', !msg.done || pct > 0);
+    if (msg.done) {
+      cloudBusy = false;
+      el('cloudUploadPrintBtn').disabled = false;
+      el('cloudUploadOnlyBtn').disabled = false;
+      if (msg.error) toast(`Cloud error: ${msg.error}`);
+      else if (msg.message) toast(msg.message);
+    }
+  }
+}
+
+if (window.orca && typeof window.orca.onMessage === 'function') {
+  window.orca.onMessage(handleMessage);
+}
+window.addEventListener('DOMContentLoaded', () => send('init'));
+</script>
+</body>
+</html>
+"""
+
+
+class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
+    """Native OrcaSlicer 2.5+ main-window tab providing full Anycubic Workbench controls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._listener_attached = False
+        self._upload_lock = threading.Lock()
+        self._cloud_uploads: Dict[str, Dict[str, Any]] = {}
+
+    def get_name(self) -> str:
+        return "Anycubic Workbench"
+
+    def get_ui(self) -> str:
+        agent = get_active_agent()
+        if agent is not None:
+            wb_url = agent.get_workbench_server_url()
+            if wb_url:
+                # Redirect top-level WebView to http://127.0.0.1:<port>/workbench.html so Chromium/WebView2
+                # treats the document as a true Secure Context (enabling window.crypto.subtle for Agora & AWS WebRTC).
+                return (
+                    '<!DOCTYPE html><html><head><meta charset="utf-8" />'
+                    '<style>html,body{margin:0;height:100%;background:#161920;color:#e6eaf2;'
+                    'font-family:sans-serif;display:flex;align-items:center;justify-content:center;}</style>'
+                    '</head><body><div>Loading Anycubic Workbench...</div>'
+                    f'<script>window.location.replace({json.dumps(wb_url)});</script>'
+                    '</body></html>'
+                )
+        return WORKBENCH_HTML
+
+    def get_icon(self) -> str:
+        return ""
+
+    def on_load(self) -> None:
+        self._attach_listener()
+        add_cloud_log_listener(self._on_cloud_log_line)
+
+    def on_unload(self) -> None:
+        remove_cloud_log_listener(self._on_cloud_log_line)
+        with self._upload_lock:
+            self._cloud_uploads.clear()
+        agent = get_active_agent()
+        if agent and self._listener_attached:
+            agent.remove_page_listener(self._on_agent_event)
+            self._listener_attached = False
+
+    def _on_cloud_log_line(self, line: str) -> None:
+        try:
+            self.post_message({"type": "cloud_log_line", "line": line})
+        except Exception:
+            pass
+
+    def _attach_listener(self) -> None:
+        agent = get_active_agent()
+        if agent and not self._listener_attached:
+            agent.add_page_listener(self._on_agent_event)
+            self._listener_attached = True
+
+    def _on_agent_event(self, event: Dict[str, Any]) -> None:
+        try:
+            self.post_message(event)
+        except Exception:
+            pass
+
+    def on_message(self, data: Any) -> None:
+        self._attach_listener()
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except Exception:
+                return
+        if not isinstance(data, dict):
+            return
+
+        action = str(data.get("action") or "")
+        agent = get_active_agent()
+        if agent is None:
+            self.post_message({"type": "toast", "message": "Anycubic Printer Agent is not loaded."})
+            return
+
+        if action == "init" or action == "refresh":
+            cstate = agent.get_cloud_state()
+            self.post_message({"type": "cloud_state", **cstate})
+            self.post_message({"type": "oauth_url", "url": build_oauth_login_url(cstate.get("region", "en"))})
+            self.post_message({"type": "camera_config", "custom_camera_url": agent.get_custom_camera_url()})
+            self.post_message({"type": "print_defaults", **agent.get_print_defaults()})
+            self.post_message({"type": "cloud_logs", "lines": get_cloud_logs()})
+            if action == "init" and agent.consume_pending_device_play():
+                self.post_message({"type": "camera_command", "command": "play"})
+            session = agent.get_session()
+            if session:
+                session.query_all()
+                self.post_message({"type": "telemetry", "data": session.public_telemetry()})
+            else:
+                csess = agent.get_cloud_session()
+                if csess is not None:
+                    self.post_message({"type": "telemetry", "data": csess.public_telemetry()})
+                    if action == "refresh":
+                        threading.Thread(target=csess.poll_once, daemon=True).start()
+                elif cstate.get("configured") and int(cstate.get("printer_id") or 0) > 0:
+                    agent.connect_cloud_printer(int(cstate["printer_id"]), str(cstate.get("printer_name") or ""))
+            if cstate.get("configured"):
+                client = agent.get_cloud_client()
+                if client is not None and action == "init":
+                    def _init_printers() -> None:
+                        try:
+                            printers = client.list_printers()
+                            agent.update_cached_cloud_printers(printers)
+                            self.post_message({"type": "cloud_printers", "printers": printers})
+                        except Exception:
+                            pass
+                    threading.Thread(target=_init_printers, daemon=True).start()
+            return
+
+        if action == "cloud_logs_clear":
+            clear_cloud_logs()
+            self.post_message({"type": "cloud_logs", "lines": []})
+            return
+
+        if action == "set_print_defaults":
+            res = agent.set_print_defaults(
+                vibration_compensation=bool(data.get("vibration_compensation", False)),
+                ai_detect=bool(data.get("ai_detect", False)),
+            )
+            self.post_message({"type": "print_defaults", **res})
+            self.post_message({"type": "toast", "message": "Saved extra Anycubic Print Plate options."})
+            return
+
+        if action == "set_camera_url":
+            saved = agent.set_custom_camera_url(str(data.get("url") or ""))
+            self.post_message({"type": "camera_config", "custom_camera_url": saved})
+            self.post_message({"type": "toast", "message": "Camera URL updated." if saved else "Reverted to automatic printer camera URL."})
+            return
+
+        if action == "discover":
+            def _scan() -> None:
+                found = discover_printers_ssdp(timeout=2.5)
+                self.post_message({"type": "discovered", "printers": found})
+            threading.Thread(target=_scan, daemon=True).start()
+            return
+
+        if action == "connect":
+            ip = str(data.get("ip") or "").strip()
+            if ip:
+                agent.connect_lan_ip(ip)
+                self.post_message({"type": "toast", "message": f"Connecting to Anycubic printer at {ip}..."})
+            return
+
+        if action == "disconnect":
+            agent.disconnect_printer()
+            self.post_message({"type": "toast", "message": "Disconnected from Anycubic printer."})
+            return
+
+        if action == "cloud_get_oauth_url":
+            region = str(data.get("region") or "en")
+            self.post_message({"type": "oauth_url", "url": build_oauth_login_url(region)})
+            return
+
+        if action == "cloud_oauth_browser_login":
+            region = str(data.get("region") or "en")
+            try:
+                agent.start_browser_oauth_login(region=region)
+            except Exception as exc:
+                self.post_message({
+                    "type": "oauth_status",
+                    "waiting": False,
+                    "success": False,
+                    "message": f"Could not start browser login: {exc}",
+                })
+            return
+
+        if action == "cloud_oauth_cancel":
+            agent.cancel_browser_oauth_login()
+            self.post_message({"type": "oauth_status", "waiting": False, "message": "Browser sign-in cancelled."})
+            return
+
+        if action == "cloud_logout":
+            res = agent.logout_cloud()
+            self.post_message({"type": "cloud_state", **res})
+            self.post_message({"type": "toast", "message": "Signed out of Anycubic Cloud."})
+            return
+
+        if action == "cloud_select_printer":
+            pid = int(data.get("printer_id") or 0)
+            pname = str(data.get("printer_name") or "")
+            res = agent.select_cloud_printer(pid, pname)
+            self.post_message({"type": "cloud_state", **res})
+            self.post_message({"type": "toast", "message": f"Connected Cloud printer: {pname or pid} (active in Dashboard & Device tab)"})
+            return
+
+        if action == "cloud_printers":
+            client = agent.get_cloud_client()
+            if client is None:
+                self.post_message({"type": "toast", "message": "Sign in to Anycubic Cloud first."})
+                return
+            def _fetch_cloud() -> None:
+                try:
+                    printers = client.list_printers()
+                    agent.update_cached_cloud_printers(printers)
+                    self.post_message({"type": "cloud_printers", "printers": printers})
+                except Exception as exc:
+                    self.post_message({"type": "toast", "message": f"Cloud error: {exc}"})
+            threading.Thread(target=_fetch_cloud, daemon=True).start()
+            return
+
+        if action == "cloud_printer_status":
+            client = agent.get_cloud_client()
+            if client is None:
+                self.post_message({"type": "toast", "message": "Sign in to Anycubic Cloud first."})
+                return
+            pid = int(data.get("printer_id") or agent.get_cloud_state().get("printer_id") or 0)
+            if pid <= 0:
+                self.post_message({"type": "toast", "message": "Select a Cloud printer first."})
+                return
+            def _fetch_status() -> None:
+                try:
+                    detail = client.get_printer_detail(pid)
+                    snap = normalize_cloud_telemetry(pid, detail, fallback_name=agent.get_cloud_state().get("printer_name") or "")
+                    self.post_message({"type": "cloud_printer_status", "detail": detail, "telemetry": snap})
+                except Exception as exc:
+                    self.post_message({"type": "toast", "message": f"Cloud status error: {exc}"})
+            threading.Thread(target=_fetch_status, daemon=True).start()
+            return
+
+        if action == "cloud_control":
+            client = agent.get_cloud_client()
+            if client is None:
+                self.post_message({"type": "toast", "message": "Sign in to Anycubic Cloud first."})
+                return
+            pid = int(data.get("printer_id") or agent.get_cloud_state().get("printer_id") or 0)
+            cmd = str(data.get("command") or "")
+            if pid <= 0 or cmd not in ("pause", "resume", "stop"):
+                self.post_message({"type": "toast", "message": "Invalid Cloud printer or command."})
+                return
+            def _send_ctrl() -> None:
+                try:
+                    client.send_printer_tool_command(pid, cmd, {})
+                    self.post_message({"type": "toast", "message": f"Sent Cloud command: {cmd}"})
+                except Exception as exc:
+                    self.post_message({"type": "toast", "message": f"Cloud control error: {exc}"})
+            threading.Thread(target=_send_ctrl, daemon=True).start()
+            return
+
+        if action == "cloud_files":
+            client = agent.get_cloud_client()
+            if client is None:
+                self.post_message({"type": "toast", "message": "Sign in to Anycubic Cloud first."})
+                return
+            def _fetch_files() -> None:
+                try:
+                    files = client.list_user_files(page=1, limit=20)
+                    self.post_message({"type": "cloud_files", "files": files})
+                except Exception as exc:
+                    self.post_message({"type": "toast", "message": f"Cloud files error: {exc}"})
+            threading.Thread(target=_fetch_files, daemon=True).start()
+            return
+
+        if action == "cloud_print_file":
+            client = agent.get_cloud_client()
+            if client is None:
+                self.post_message({"type": "toast", "message": "Sign in to Anycubic Cloud first."})
+                return
+            pid = int(data.get("printer_id") or agent.get_cloud_state().get("printer_id") or 0)
+            file_id = data.get("file_id")
+            fname = str(data.get("filename") or file_id or "")
+            task_settings = data.get("task_settings") if isinstance(data.get("task_settings"), dict) else {}
+            if pid <= 0 or file_id is None or str(file_id).strip() == "":
+                self.post_message({"type": "toast", "message": "Select a Cloud printer and valid Cloud file."})
+                return
+            def _start_existing() -> None:
+                try:
+                    client.start_print(printer_id=pid, file_id=file_id, task_settings=task_settings)
+                    self.post_message({"type": "toast", "message": f"Started Cloud print: {fname}"})
+                except Exception as exc:
+                    self.post_message({"type": "toast", "message": f"Cloud print error: {exc}"})
+            threading.Thread(target=_start_existing, daemon=True).start()
+            return
+
+        if action == "cloud_upload_begin":
+            upload_id = str(data.get("upload_id") or "").strip()
+            filename = str(data.get("filename") or "print.gcode").strip()
+            size = int(data.get("size") or 0)
+            total_chunks = int(data.get("total_chunks") or 0)
+            if not upload_id or size <= 0 or size > MAX_CLOUD_UPLOAD_BYTES or total_chunks <= 0:
+                self.post_message({
+                    "type": "cloud_upload_progress",
+                    "pct": 0,
+                    "done": True,
+                    "error": f"Invalid upload size (max {MAX_CLOUD_UPLOAD_BYTES // (1024 * 1024)} MB).",
+                })
+                return
+            with self._upload_lock:
+                self._cloud_uploads[upload_id] = {
+                    "filename": filename,
+                    "size": size,
+                    "total_chunks": total_chunks,
+                    "chunks": {},
+                    "received_bytes": 0,
+                }
+            return
+
+        if action == "cloud_upload_chunk":
+            upload_id = str(data.get("upload_id") or "").strip()
+            idx = int(data.get("index", -1))
+            b64 = str(data.get("b64") or "")
+            try:
+                raw = base64.b64decode(b64)
+            except Exception as exc:
+                with self._upload_lock:
+                    self._cloud_uploads.pop(upload_id, None)
+                self.post_message({"type": "cloud_upload_progress", "pct": 0, "done": True, "error": f"Bad chunk: {exc}"})
+                return
+            with self._upload_lock:
+                entry = self._cloud_uploads.get(upload_id)
+                if not entry:
+                    return
+                entry["received_bytes"] += len(raw)
+                if entry["received_bytes"] > MAX_CLOUD_UPLOAD_BYTES:
+                    self._cloud_uploads.pop(upload_id, None)
+                    self.post_message({"type": "cloud_upload_progress", "pct": 0, "done": True, "error": "File exceeds size limit."})
+                    return
+                entry["chunks"][idx] = raw
+            return
+
+        if action == "cloud_upload_finish":
+            upload_id = str(data.get("upload_id") or "").strip()
+            with self._upload_lock:
+                entry = self._cloud_uploads.pop(upload_id, None)
+            if not entry:
+                self.post_message({"type": "cloud_upload_progress", "pct": 0, "done": True, "error": "Upload session not found."})
+                return
+
+            client = agent.get_cloud_client()
+            if client is None:
+                self.post_message({"type": "cloud_upload_progress", "pct": 0, "done": True, "error": "Sign in to Anycubic Cloud first."})
+                return
+
+            start_after = bool(data.get("start_after", True))
+            pid = int(data.get("printer_id") or agent.get_cloud_state().get("printer_id") or 0)
+            if start_after and pid <= 0:
+                self.post_message({"type": "cloud_upload_progress", "pct": 0, "done": True, "error": "Select a Cloud printer first."})
+                return
+
+            chunks_map: Dict[int, bytes] = entry["chunks"]
+            total_chunks = int(entry["total_chunks"])
+            if len(chunks_map) != total_chunks:
+                self.post_message({"type": "cloud_upload_progress", "pct": 0, "done": True, "error": "Incomplete file transfer."})
+                return
+            content = b"".join(chunks_map[i] for i in range(total_chunks))
+            filename = str(entry["filename"])
+            task_settings = data.get("task_settings") if isinstance(data.get("task_settings"), dict) else {}
+
+            def _do_cloud_upload() -> None:
+                def _prog(pct: int, msg_text: str) -> None:
+                    scaled = 35 + int(pct * 0.65)
+                    self.post_message({"type": "cloud_upload_progress", "pct": min(99, scaled), "message": msg_text, "done": False})
+                try:
+                    if start_after:
+                        res = client.upload_and_print_bytes(
+                            printer_id=pid,
+                            filename=filename,
+                            content=content,
+                            task_settings=task_settings,
+                            progress_cb=_prog,
+                        )
+                        fid = (res.get("uploaded") or {}).get("file_id")
+                        self.post_message({
+                            "type": "cloud_upload_progress",
+                            "pct": 100,
+                            "done": True,
+                            "message": f"Cloud print started: {filename} (file #{fid}) on printer #{pid}",
+                        })
+                    else:
+                        res = client.upload_bytes(filename=filename, content=content, progress_cb=_prog)
+                        fid = res.get("file_id")
+                        self.post_message({
+                            "type": "cloud_upload_progress",
+                            "pct": 100,
+                            "done": True,
+                            "message": f"Uploaded to Anycubic Cloud: {filename} (file #{fid})",
+                        })
+                except Exception as exc:
+                    self.post_message({
+                        "type": "cloud_upload_progress",
+                        "pct": 0,
+                        "done": True,
+                        "error": str(exc),
+                        "message": f"Cloud upload failed: {exc}",
+                    })
+
+            threading.Thread(target=_do_cloud_upload, daemon=True).start()
+            return
+
+        if action == "camera_frame":
+            b64 = str(data.get("b64") or "")
+            if b64:
+                try:
+                    agent.update_camera_snapshot(base64.b64decode(b64))
+                except Exception:
+                    pass
+            return
+
+        if action == "camera_stop":
+            agent.clear_camera_snapshot()
+            lan_sess = agent.get_session()
+            if lan_sess is not None and lan_sess.public_telemetry().get("connected"):
+                lan_sess.stop_camera()
+            return
+
+        if action == "camera_play":
+            snap_url = agent.get_snapshot_server_url()
+            player_url = snap_url.replace("/snapshot.jpg", "/player.html") if snap_url else ""
+            lan_sess = agent.get_session()
+            if lan_sess is not None and lan_sess.public_telemetry().get("connected"):
+                def _start_lan_cam() -> None:
+                    lan_sess.start_camera()
+                    cam_url = ""
+                    for _ in range(12):
+                        cam_url = str(lan_sess.public_telemetry().get("camera_url") or "").strip()
+                        if cam_url and not cam_url.lower().startswith("rtsp://"):
+                            break
+                        time.sleep(0.1)
+                    if not cam_url or cam_url.lower().startswith("rtsp://"):
+                        cam_url = f"http://{lan_sess.ip}:18088/flv"
+                    self.post_message({
+                        "type": "camera_stream_config",
+                        "mode": "lan_flv",
+                        "url": cam_url,
+                        "player_url": player_url,
+                    })
+
+                threading.Thread(target=_start_lan_cam, daemon=True).start()
+                return
+
+            client = agent.get_cloud_client()
+            cstate = agent.get_cloud_state()
+            pid = int(cstate.get("printer_id") or 0)
+            if client is not None and pid > 0:
+                def _start_cloud_cam() -> None:
+                    try:
+                        creds = client.get_camera_credentials(pid)
+                        self.post_message({
+                            "type": "camera_stream_config",
+                            "mode": "cloud_webrtc",
+                            "creds": creds,
+                            "player_url": player_url,
+                        })
+                    except Exception as exc:
+                        self.post_message({"type": "camera_error", "message": str(exc)})
+
+                threading.Thread(target=_start_cloud_cam, daemon=True).start()
+                return
+
+            self.post_message({"type": "camera_error", "message": "Select an Anycubic Cloud printer or connect via LAN first."})
+            return
+
+        session = agent.get_session()
+        if session is None:
+            csess = agent.get_cloud_session()
+            if csess is not None and action == "control":
+                cmd = str(data.get("command") or "")
+                if cmd in ("pause", "resume", "stop"):
+                    def _run_cloud_cmd() -> None:
+                        ok = csess.control_print(cmd)
+                        self.post_message({"type": "toast", "message": f"Sent Cloud command: {cmd}" if ok else f"Cloud command failed: {cmd}"})
+                    threading.Thread(target=_run_cloud_cmd, daemon=True).start()
+                    return
+                self.post_message({"type": "toast", "message": f"'{cmd}' requires LAN Mode on the printer (Pause/Resume/Stop and Cloud Print work over Cloud)."})
+                return
+            self.post_message({"type": "toast", "message": "Connect to an Anycubic LAN or Cloud printer first."})
+            return
+
+        if action == "run_gcode":
+            gcode = str(data.get("gcode") or "").strip()
+            if gcode:
+                def _run() -> None:
+                    ok, info = session.run_gcode_snippet(gcode)
+                    self.post_message({"type": "toast", "message": f"Running {info}" if ok else f"Failed: {info}"})
+                threading.Thread(target=_run, daemon=True).start()
+            return
+
+        if action == "control":
+            cmd = str(data.get("command") or "")
+            if cmd in ("pause", "resume", "stop"):
+                session.control_print(cmd)
+            elif cmd == "speed":
+                session.set_speed_mode(int(data.get("mode", 2)))
+            elif cmd == "temp":
+                session.set_temp(str(data.get("heater", "nozzle")), int(data.get("value", 0)))
+            elif cmd == "fan":
+                session.set_fan(int(data.get("value", 0)))
+            elif cmd == "light":
+                session.set_light(bool(data.get("status", 1)))
+            elif cmd == "home":
+                session.home(str(data.get("axis", "XYZ")))
+            elif cmd == "jog":
+                session.jog(str(data.get("axis", "X")), float(data.get("delta", 10.0)))
+            elif cmd == "motor_off":
+                session.motor_off()
+            elif cmd == "auto_level":
+                session.auto_level()
+            elif cmd == "z_offset":
+                session.set_z_offset(float(data.get("offset", 0.0)))
+            elif cmd == "airpure":
+                session.set_airpure(bool(data.get("status", 1)))
+            elif cmd == "start_camera":
+                session.start_camera()
+            elif cmd == "stop_camera":
+                session.stop_camera()
+            elif cmd == "feed":
+                session.feed_filament(int(data.get("box_id", 0)), int(data.get("slot", 0)), str(data.get("type", "PLA")))
+            elif cmd == "unfeed":
+                session.unfeed_filament(int(data.get("box_id", 0)), int(data.get("slot", 0)))
+            elif cmd == "set_dry":
+                session.set_ace_drying(
+                    int(data.get("box_id", 0)),
+                    bool(data.get("status", 1)),
+                    int(data.get("target_temp", 45)),
+                    int(data.get("duration", 240)),
+                )
+            elif cmd == "list_files":
+                session.list_files(str(data.get("source", "local")))
+            elif cmd == "delete_file":
+                session.delete_file(str(data.get("filename", "")), str(data.get("source", "local")))
+            elif cmd == "print_file":
+                session.start_local_print_task(str(data.get("filename", "")))
+            elif cmd == "extrude":
+                dist = abs(float(data.get("dist", 15.0)))
+                if str(data.get("dir", "extrude")) == "retract":
+                    dist = -dist
+                threading.Thread(target=session.run_gcode_snippet, args=(f"M83\nG1 E{dist:.1f} F150\n",), daemon=True).start()
+            self.post_message({"type": "toast", "message": f"Sent command: {cmd}"})

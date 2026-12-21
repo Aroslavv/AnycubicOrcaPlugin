@@ -1,0 +1,51 @@
+# Anycubic Plugin for OrcaSlicer 2.5+
+
+Unofficial native Python plugin (`.whl`, no OrcaSlicer rebuild, no `pip` dependencies) that adds **Anycubic** printer support to the official **OrcaSlicer 2.5+**.
+
+> This is an independent community project. It is not affiliated with or endorsed by Anycubic.
+
+## Features
+1. **`PrinterAgent` (`id="anycubic"`)**
+   - LAN printer discovery (SSDP `239.255.255.250:1900`, `ST: ac:3dprinter:all` + `:18910/info` probe).
+   - LAN connection over HTTP/AES-128-CBC + MQTT-over-TLS (`:9883`), with telemetry translated to OrcaSlicer's `push_status` format (temperatures, progress, layers, fans, light, ACE Pro / Dual-ACE slots, external spool).
+   - LAN printing (`POST /gcode_upload` + `print:start`, ACE slot mapping, calibration options).
+   - Anycubic Cloud mode (open-source REST API client for the `EN` and `CN` regions).
+2. **`Anycubic Workbench` tab**: print preview and control, temperatures, fan, light, axis moves, ACE Pro + filament drying, printer file manager, Cloud printer list, camera.
+3. **Build plate models and textures** for Kobra 4 / X / S1 / S1 Max / 3 / 3 V2 / 3 Max.
+4. **Anycubic profile pack** (`profiles/`) bound to `"printer_agent": "anycubic"`, including Kobra 3 V2 and Kobra 3 Max V2.
+
+## Anycubic Cloud sign-in
+Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` in `HKCU\Software\Classes` that points to [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
+
+## Installation (Windows)
+Download `AnycubicOrcaPlugin-<version>.zip` from Releases, extract it and follow [INSTALL.txt](INSTALL.txt):
+- install: `Install-AnycubicPlugin.bat`
+- uninstall: `Uninstall-AnycubicPlugin.bat`
+
+On the first run the installer makes a backup:
+
+| What | Where the backup is kept |
+|---|---|
+| `HKCU\Software\Classes\acnext`, `acnextcn` | `HKCU\Software\AnycubicOrcaPlugin` (the whole key, or a note that it did not exist) |
+| `system\Anycubic.json` + `system\Anycubic\` | `%APPDATA%\OrcaSlicer\anycubic_plugin_backup\` |
+| `use_printer_agents`, `last_print_action` in `OrcaSlicer.conf` | `%APPDATA%\OrcaSlicer\anycubic_plugin_backup\conf_*.prev` |
+
+Reinstalling (including updates) never overwrites an existing backup. Uninstalling restores the backup, deletes it, and removes the plugin's entries from `orca_plugins\config.json` (including the Cloud session). A registry key changed in the meantime by another program is left untouched.
+
+`Install-AnycubicPlugin.ps1` options: `-Uninstall`, `-SkipProfiles`, `-SkipUriHandler`, `-Force` (skip the "OrcaSlicer is running" check), `-OrcaDataDir <folder>`.
+
+The `.whl` alone can also be installed from OrcaSlicer's plugin manager, but then Cloud sign-in does not work (the `acnext://` handler is not registered).
+
+## Development
+
+```bash
+python build_wheel.py                       # dist/*.whl + dist/AnycubicOrcaPlugin-<version>.zip
+python -m unittest discover -s tests -v     # tests (some require Windows/PowerShell)
+```
+
+- The version is defined in `anycubic_orca_plugin/__init__.py` (`__version__`). When changing it, also update `$PluginVersion` in `Install-AnycubicPlugin.ps1`, `pyproject.toml` and `AGENT_VERSION` in `printer_agent.py`; `build_wheel.py` stops if the installer version does not match.
+- The profiles in `profiles/` can be refreshed from an OrcaSlicer source tree:
+  `ANYCUBIC_PROFILES_SRC=<OrcaSlicer>/resources/profiles python build_wheel.py`
+- Vendored libraries in `anycubic_orca_plugin/_vendor/` (paho-mqtt, pyaes) keep their own licenses in `_vendor/LICENSES/`.
+
+License: AGPL-3.0-or-later.

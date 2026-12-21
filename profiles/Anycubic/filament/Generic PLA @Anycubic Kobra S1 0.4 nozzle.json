@@ -1,0 +1,30 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Anycubic Kobra S1 0.4 nozzle",
+	"inherits": "Anycubic PLA @Anycubic Kobra S1 0.4 nozzle",
+	"from": "system",
+	"setting_id": "8GZEU67knr3vf3Kw",
+	"filament_id": "OFDSrzZ8",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"Generic PLA @Anycubic Kobra S1 0.4 nozzle"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_type": [
+		"PLA"
+	],
+	"compatible_printers": [
+		"Anycubic Kobra S1 0.4 nozzle"
+	],
+	"filament_flow_ratio": [
+		"0.98"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"slow_down_layer_time": [
+		"12"
+	]
+}
