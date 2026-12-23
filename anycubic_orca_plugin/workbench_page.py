@@ -18,6 +18,7 @@ except ImportError:
         def post_message(self, data: Any) -> None:
             self._posted.append(data)
 
+from . import __version__
 from .cloud import (
     add_cloud_log_listener,
     build_oauth_login_url,
@@ -36,7 +37,8 @@ COMMAND_LABELS = {
     "pause": "Pause", "resume": "Resume", "stop": "Stop", "speed": "Print speed",
     "temp": "Temperature", "preheat": "Preheat", "fan": "Fan", "light": "Light",
     "home": "Home", "jog": "Move", "motor_off": "Motors off", "auto_level": "Auto level",
-    "z_offset": "Z-offset", "airpure": "Air purifier", "extrude": "Extruder", "gcode": "G-code",
+    "calibrate": "Calibration", "assist": "Print assist", "flush_volume": "Flush volume",
+    "z_offset": "Z-offset", "airpure": "Air purifier", "extrude": "Extruder", "extrude_stop": "Stop extruder", "gcode": "G-code",
     "feed": "Feed", "unfeed": "Retract", "set_dry": "ACE drying",
     "aux_fan": "Aux fan", "box_fan": "Chamber fan", "auto_feed": "Spool auto-switch", "ai_detect": "AI detection",
     "list_files": "File list", "print_file": "Print", "delete_file": "Delete file",
@@ -400,6 +402,12 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
             <button id="btnFeedOn" data-req="conn" onclick="ctrl('auto_feed', {box_id:aceId(), status:1})">On</button>
             <button id="btnFeedOff" data-req="conn" onclick="ctrl('auto_feed', {box_id:aceId(), status:0})">Off</button>
           </div>
+          <div id="flushRow" class="row">
+            <label class="muted" title="Filament purged on every color change, 0-600">Flush volume:</label>
+            <input id="flushInput" type="number" min="0" max="600" step="10" placeholder="0-600" style="width:80px" oninput="refreshControls()" />
+            <button id="btnFlush" data-req="conn" onclick="ctrl('flush_volume', {value:Number(el('flushInput').value)})">Set Flush</button>
+            <span id="flushNow" class="muted"></span>
+          </div>
         </div>
         <div id="dryStatus" class="muted"></div>
       </section>
@@ -413,16 +421,16 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="row">
           <input id="nozzleInput" type="number" min="0" max="320" value="210" style="width:74px" />
-          <button data-req="conn" onclick="ctrl('temp', {heater:'nozzle', value:Number(el('nozzleInput').value)})">Set Nozzle</button>
+          <button data-req="heat" onclick="ctrl('temp', {heater:'nozzle', value:Number(el('nozzleInput').value)})">Set Nozzle</button>
           <input id="bedInput" type="number" min="0" max="120" value="60" style="width:74px" />
-          <button data-req="conn" onclick="ctrl('temp', {heater:'bed', value:Number(el('bedInput').value)})">Set Bed</button>
+          <button data-req="heat" onclick="ctrl('temp', {heater:'bed', value:Number(el('bedInput').value)})">Set Bed</button>
         </div>
         <div class="row">
           <span class="muted">Presets:</span>
-          <button data-req="conn" onclick="preheat(210,60)">PLA (210/60)</button>
-          <button data-req="conn" onclick="preheat(240,75)">PETG (240/75)</button>
-          <button data-req="conn" onclick="preheat(260,100)">ABS (260/100)</button>
-          <button data-req="conn" onclick="preheat(0,0)">Cooldown</button>
+          <button data-req="heat" onclick="preheat(210,60)">PLA (210/60)</button>
+          <button data-req="heat" onclick="preheat(240,75)">PETG (240/75)</button>
+          <button data-req="heat" onclick="preheat(260,100)">ABS (260/100)</button>
+          <button data-req="heat" onclick="preheat(0,0)">Cooldown</button>
         </div>
         <div class="row divider">
           <label class="muted">Fan %</label>
@@ -447,14 +455,20 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           </span>
         </div>
         <div class="row lan-only">
-          <button data-req="idle" onclick="ctrl('auto_level')">Auto Level</button>
           <button data-req="conn" onclick="ctrl('airpure', {status:1})">Air Purifier On</button>
           <button data-req="conn" onclick="ctrl('airpure', {status:0})">Air Purifier Off</button>
           <label class="muted">Z-Offset (mm)</label>
           <input id="zoffInput" type="number" step="0.01" value="0.00" style="width:78px" />
           <button data-req="conn" onclick="ctrl('z_offset', {offset:Number(el('zoffInput').value)})">Apply Z-Offset</button>
         </div>
-        <div class="muted cloud-only">Z-offset, auto leveling and the air purifier can only be set over LAN or on the printer itself.</div>
+        <div id="assistRow" class="row divider" hidden>
+          <span class="muted">Print assist:</span>
+          <label title="Pause the print when the filament runs out or breaks"><input type="checkbox" data-assist="3" onchange="setAssist(this)" /> Break alert</label>
+          <label title="Pause the print when the nozzle is blocked"><input type="checkbox" data-assist="4" onchange="setAssist(this)" /> Jam alert</label>
+          <label title="Monitor the filament left in each slot"><input type="checkbox" data-assist="5" onchange="setAssist(this)" /> Remaining filament</label>
+          <label title="Warn about a loose or slipping belt"><input type="checkbox" data-assist="0" onchange="setAssist(this)" /> Belt detection</label>
+        </div>
+        <div class="muted cloud-only">Z-offset and the air purifier can only be set over LAN or on the printer itself.</div>
       </section>
     </div>
   </div>
@@ -485,8 +499,13 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           <button data-req="motion" onclick="ctrl('extrude', {dir:'extrude', dist:15})">Extrude 15 mm</button>
           <button data-req="motion" onclick="ctrl('extrude', {dir:'retract', dist:15})">Retract 15 mm</button>
         </div>
+        <div id="cloudExtruder" class="col-stack cloud-only" style="margin-left:12px;">
+          <button data-req="motion" onclick="ctrl('extrude', {dir:'extrude'})">Extrude</button>
+          <button data-req="motion" onclick="ctrl('extrude', {dir:'retract'})">Retract</button>
+          <button id="btnExtStop" class="danger" data-req="extstop" onclick="ctrl('extrude_stop')">Stop Extruder</button>
+        </div>
       </div>
-      <div class="muted cloud-only">Home XY first, then Home Z. Motion buttons stay locked for 20 seconds after homing. The printer refuses moves on an axis that has not been homed.</div>
+      <div class="muted cloud-only">Home XY first, then Home Z. Motion buttons stay locked for 20 seconds after homing. The printer refuses moves on an axis that has not been homed.<span id="cloudExtruderHelp"> Extrude and Retract heat the nozzle first; the printer sets the length itself.</span></div>
       <div class="divider lan-only">
         <div class="muted" style="margin-bottom:6px;">Custom G-code console:</div>
         <textarea id="gcodeBox" rows="4" style="width:100%;" placeholder="Enter G-code commands to run on printer (e.g. G28)"></textarea>
@@ -495,6 +514,19 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           <button onclick="el('gcodeBox').value=''">Clear</button>
         </div>
       </div>
+    </section>
+
+    <div class="col-stack">
+    <section id="calibCard" class="card">
+      <h2><span>Calibration</span></h2>
+      <div class="row">
+        <label title="Measures the bed and compensates for unevenness"><input type="checkbox" data-calib="auto_leveling" checked onchange="refreshControls()" /> Auto leveling (~5 min)</label>
+        <label title="Measures and suppresses mechanical resonance"><input type="checkbox" data-calib="shaper_calibration" onchange="refreshControls()" /> Resonance (~2 min)</label>
+        <label title="Tunes nozzle and bed temperature control"><input type="checkbox" data-calib="pid_calibration" onchange="refreshControls()" /> PID (~12 min)</label>
+        <label title="Reduces motor noise"><input type="checkbox" data-calib="active_noise_reduction" onchange="refreshControls()" /> Motor noise (~16 min)</label>
+      </div>
+      <div class="row"><button id="btnCalib" class="primary" data-req="motion" onclick="startCalibration()">Start Calibration</button></div>
+      <div class="muted">Clear the build plate first. The nozzle and bed may heat up.</div>
     </section>
 
     <section class="card lan-only">
@@ -508,6 +540,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
       </h2>
       <div id="filesList" class="file-list"><div class="muted">Click Local, USB, or Video to list files on the connected LAN printer.</div></div>
     </section>
+    </div>
   </div>
 </div>
 
@@ -602,6 +635,8 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<footer class="muted" style="text-align:center; padding:10px 0 14px; font-size:11px;">Anycubic plugin v@PLUGIN_VERSION@</footer>
+
 <div id="toast"></div>
 
 <script>
@@ -612,6 +647,9 @@ let scanning = false;
 let cloudSignedIn = false;
 let camState = 'stopped';
 let motionLockUntil = 0;
+let extrudeUntil = 0;
+let calib = null;
+let calibConfirmUntil = 0;
 let cloudPrinters = [];
 let selectedCloudPrinterId = 0;
 let selectedCloudPrinterName = '';
@@ -1005,7 +1043,20 @@ function noteCommandResult(command, p) {
   else if (command === 'light') { lastChoice.light = Boolean(p.status); expected.light = { value: Boolean(p.status), until }; }
   else if (command === 'ai_detect') lastChoice.ai = Boolean(p.status);
   else if (command === 'home') { motionLockUntil = Date.now() + 20000; setTimeout(refreshControls, 20050); }
-  setTimeout(refreshControls, until - Date.now() + 50);
+  else if (command === 'calibrate') {
+    // A started calibration shows up as a busy printer; without that within 90 s it was refused
+    const minutes = p.items.reduce((sum, name) => sum + CALIB_MINUTES[name], 0);
+    calib = { until: Date.now() + minutes * 60000 + 120000, giveUp: Date.now() + 90000, busy: false };
+    setTimeout(refreshControls, 90050);
+  }
+  else if (command === 'assist') expected['assist' + p.option] = { value: Boolean(p.status), until: Date.now() + 25000 };
+  else if (command === 'extrude' && lastTelemetry.connection_mode === 'cloud') {
+    // Progress is not reported over Cloud: allow time for heating, Stop Extruder unlocks at once
+    motionLockUntil = Date.now() + 90000; extrudeUntil = Date.now() + 180000;
+    setTimeout(refreshControls, 90050); setTimeout(refreshControls, 180050);
+  }
+  else if (command === 'extrude_stop') { motionLockUntil = 0; extrudeUntil = 0; }
+  setTimeout(refreshControls, (command === 'assist' ? 25000 : until - Date.now()) + 50);
 }
 function settle(key, reported) {
   const e = expected[key];
@@ -1020,6 +1071,25 @@ function jobState() {
   if (expected.state && expected.state.value === 'printing' && ACTIVE_STATES.includes(reported)) delete expected.state;
   return settle('state', reported);
 }
+const CALIB_MINUTES = { auto_leveling: 5, shaper_calibration: 2, pid_calibration: 12, active_noise_reduction: 16 };
+function calibRunning(state) {
+  if (!calib) return false;
+  const active = ACTIVE_STATES.includes(state);
+  if (active) calib.busy = true;
+  if (Date.now() > calib.until || (calib.busy && !active) || (!calib.busy && Date.now() > calib.giveUp)) calib = null;
+  return calib !== null;
+}
+function calibItems() {
+  return [...document.querySelectorAll('[data-calib]')].filter((b) => b.checked && !b.parentElement.hidden).map((b) => b.dataset.calib);
+}
+function startCalibration() {
+  // It cannot be cancelled, so the first click only asks for confirmation
+  if (Date.now() < calibConfirmUntil) { calibConfirmUntil = 0; ctrl('calibrate', { items: calibItems() }); return; }
+  calibConfirmUntil = Date.now() + 6000;
+  setTimeout(refreshControls, 6050);
+  refreshControls();
+}
+function setAssist(box) { ctrl('assist', { option: Number(box.dataset.assist), status: box.checked ? 1 : 0 }); }
 function aceId() { return Number(el('dryBox').value || 0); }
 function lockIf(id, cond) { if (cond) el(id).disabled = true; }
 
@@ -1033,26 +1103,64 @@ function refreshControls() {
   const active = ACTIVE_STATES.includes(state);
   const idle = connected && !active && !paused && !stopping;
   const waiting = pendingCommands.size > 0;
+  const calibrating = calibRunning(state);
   document.documentElement.dataset.conn = isCloud ? 'cloud' : 'lan';
 
   const allowed = {
     session: Boolean(t.ip),
     conn: connected && !waiting,
-    idle: idle && !waiting,
-    motion: idle && !waiting && Date.now() >= motionLockUntil,
-    notprinting: connected && !active && !stopping && !waiting,
+    heat: connected && !waiting && !calibrating,
+    idle: idle && !waiting && !calibrating,
+    motion: idle && !waiting && !calibrating && Date.now() >= motionLockUntil,
+    extstop: connected && !waiting && Date.now() < extrudeUntil,
+    notprinting: connected && !active && !stopping && !waiting && !calibrating && Date.now() >= motionLockUntil,
     // LAN state names differ between firmwares, so an unknown LAN state never locks the job buttons
-    job: connected && !waiting && !stopping && (!isCloud || active || paused),
+    job: connected && !waiting && !stopping && !calibrating && (!isCloud || active || paused),
     signed: cloudSignedIn,
     upload: cloudSignedIn && !cloudBusy,
-    cloudprint: cloudSignedIn && !cloudBusy && selectedCloudPrinterId > 0 && (!isCloud || !t.ip || idle),
+    cloudprint: cloudSignedIn && !cloudBusy && selectedCloudPrinterId > 0 && (!isCloud || !t.ip || (idle && !calibrating)),
   };
   document.querySelectorAll('[data-req]').forEach((b) => { b.disabled = !allowed[b.dataset.req] || b.dataset.lock === '1'; });
   lockIf('btnPause', paused);
   lockIf('btnResume', active);
   // Stop stays available while another command is still being sent
   const stopPending = [...pendingCommands.values()].some((p) => p.command === 'stop');
-  if (connected && !stopPending && !stopping && (!isCloud || active || paused)) el('btnStop').disabled = false;
+  if (connected && !stopPending && !stopping && !calibrating && (!isCloud || active || paused)) el('btnStop').disabled = false;
+
+  el('cloudExtruder').hidden = el('cloudExtruderHelp').hidden = t.extrude_supported === false;
+
+  // Calibration: LAN firmware that does not report its properties only gets the classic auto leveling
+  let anyCalib = false;
+  document.querySelectorAll('[data-calib]').forEach((b) => {
+    const known = t.calibrations || {};
+    const show = isCloud ? known[b.dataset.calib] !== false : b.dataset.calib === 'auto_leveling' || Boolean(t.calibrations);
+    b.parentElement.hidden = !show;
+    b.disabled = !allowed.motion;
+    anyCalib = anyCalib || show;
+  });
+  el('calibCard').hidden = !anyCalib;
+  const items = calibItems();
+  const minutes = items.reduce((sum, name) => sum + CALIB_MINUTES[name], 0);
+  const confirming = Date.now() < calibConfirmUntil;
+  lockIf('btnCalib', !items.length);
+  el('btnCalib').classList.toggle('danger', confirming);
+  el('btnCalib').textContent = calibrating ? 'Calibrating...' : confirming ? `Confirm: about ${minutes} min, cannot be cancelled` : `Start Calibration${minutes ? ` (~${minutes} min)` : ''}`;
+  if (calibrating) el('jobState').textContent = 'CALIBRATING';
+
+  // Print assist: only the options this printer has
+  const assist = t.assist || {};
+  el('assistRow').hidden = !connected || !Object.keys(assist).length;
+  document.querySelectorAll('[data-assist]').forEach((b) => {
+    const id = b.dataset.assist;
+    b.parentElement.hidden = !(id in assist);
+    b.disabled = !allowed.conn;
+    const sending = [...pendingCommands.values()].some((c) => c.command === 'assist' && String(c.params.option) === id);
+    if (!sending) b.checked = Boolean(settle('assist' + id, assist[id]));
+  });
+  el('flushRow').hidden = !isCloud && !t.assist;
+  const flush = el('flushInput').value;
+  lockIf('btnFlush', flush === '' || !(Number(flush) >= 0 && Number(flush) <= 600));
+  el('flushNow').textContent = t.flush_volume === null || t.flush_volume === undefined ? '' : `now ${t.flush_volume}`;
 
   // ACE unit: only what the selected unit can do right now
   const boxes = t.ace_boxes || [];
@@ -1098,6 +1206,9 @@ function renderTelemetry(t) {
   if (printerChanged) {
     [expected, lastChoice].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
     motionLockUntil = 0;
+    extrudeUntil = 0;
+    calib = null;
+    calibConfirmUntil = 0;
   }
   lastTelemetry = t;
   const isCloud = t.connection_mode === 'cloud';
@@ -1323,7 +1434,7 @@ window.addEventListener('DOMContentLoaded', () => { refreshControls(); send('ini
 </script>
 </body>
 </html>
-"""
+""".replace("@PLUGIN_VERSION@", __version__)
 
 
 class AnycubicWorkbenchPage(PagesPluginCapabilityBase):

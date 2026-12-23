@@ -16,7 +16,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.10-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.11-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -130,7 +130,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.0.10", meta)
+            self.assertIn("Version: 2.0.11", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -826,6 +826,8 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
             verify_params = types.SimpleNamespace(project_name="verify_job", dev_ip="cloud.anycubic.com", dev_id="100001", filename="")
             self.assertEqual(agent.start_send_gcode_to_sdcard(verify_params, None, None, None), 0)
             from anycubic_orca_plugin.workbench_page import WORKBENCH_HTML
+            from anycubic_orca_plugin import __version__
+            self.assertIn(f"Anycubic plugin v{__version__}</footer>", WORKBENCH_HTML)
             self.assertNotIn("cloudAceSlots", WORKBENCH_HTML)  # status is shown once, in the Dashboard
 
             # Verify start_local_print extracts Metadata/plate_4.gcode from an OrcaSlicer .3mf temp bundle
@@ -1095,6 +1097,13 @@ class TestCloudControl(unittest.TestCase):
             ("home", {"axis": "XY"}, "201", {"axis": 4, "move_type": 2, "distance": 0}),
             ("home", {"axis": "Z"}, "201", {"axis": 3, "move_type": 2, "distance": 0}),
             ("motor_off", {}, "1213", None),
+            ("auto_level", {}, "1259", {"target_items": ["auto_leveling"]}),
+            ("calibrate", {"items": ["pid_calibration", "x", "auto_leveling"]}, "1259", {"target_items": ["auto_leveling", "pid_calibration"]}),
+            ("assist", {"option": 4, "status": 0}, "1253", {"assistant_settings": [{"option": 4, "value": 0}]}),
+            ("flush_volume", {"value": 250}, "1254", {"flush_volume": 250}),
+            ("extrude", {"dir": "extrude", "dist": 15}, "1261", {"operate_type": 1, "move_type": 1}),
+            ("extrude", {"dir": "retract"}, "1261", {"operate_type": 1, "move_type": 0}),
+            ("extrude_stop", {}, "1261", {"operate_type": 0}),
             ("aux_fan", {"value": 55}, "1221", {"aux_fan_speed_pct": 55}),
             ("box_fan", {"value": 130}, "1221", {"box_fan_level": 100}),
             ("ai_detect", {"status": 0}, "1243", {"ai_settings": {
@@ -1152,6 +1161,10 @@ class TestCloudControl(unittest.TestCase):
             (self.PRINTING, "jog", {"axis": "X", "delta": 10}),
             (self.PAUSED, "home", {"axis": "Z"}),
             (self.PRINTING, "motor_off", {}),
+            (self.PRINTING, "extrude", {}),
+            (self.PRINTING, "auto_level", {}),
+            (self.PRINTING, "calibrate", {"items": ["auto_leveling"]}),
+            (self.IDLE, "calibrate", {"items": []}),
             (self.PRINTING, "feed", {"box_id": 0, "slot": 0}),
             (self.IDLE, "stop", {}),
             (self.IDLE, "speed", {"mode": 2}),
@@ -1221,13 +1234,107 @@ class TestCloudControl(unittest.TestCase):
                 self.assertEqual(agent.send_message_to_printer("7", led, 0, 0), 0)
                 self.assertEqual(wait(4), (7, "light", {"status": False}))
                 # Unsupported over Cloud, or addressed to another printer: refused without sending
-                self.assertEqual(agent.command_auto_leveling("7", 1, True), -1)
+                self.assertEqual(agent.command_axis_control("7", "E", 1.0, 10.0, 150, False, True, 1, True), -1)
                 self.assertEqual(agent.command_set_nozzle("8", 200, 1, True), -1)
                 pause = json.dumps({"print": {"command": "pause"}})
                 self.assertEqual(agent.send_message_to_printer("8", pause, 0, 0), -1)
                 self.assertEqual(control.call_count, 4)
             finally:
                 agent.disconnect_printer()
+
+    def test_printer_properties(self):
+        client = AnycubicCloudClient(token="t")
+        props = {
+            "head_channel_count": {"value": 4},
+            "assistant_settings": {"value": [{"option": 3, "value": 1}, {"option": 5, "value": 0}, {"option": 1, "value": 1}, "x"]},
+        }
+        with mock.patch.object(client, "request", return_value=props) as req:
+            self.assertEqual([client.get_printer_properties(7), client.get_printer_properties(7)], [props, props])
+            self.assertEqual(req.call_count, 1)
+            info = {"/v2/printer/info": self.IDLE}
+            req.side_effect = lambda method, endpoint, **kw: info.get(endpoint, props)
+            client.control(7, "assist", {"option": 5, "status": 1})
+            req.reset_mock()
+            client.get_printer_properties(7)  # asked again right after a change
+            self.assertEqual(req.call_count, 1)
+        client._properties[7] = (props, 0.0)
+        with mock.patch.object(client, "request", side_effect=AnycubicCloudError("x")):
+            self.assertEqual(client.get_printer_properties(7), props)  # an outage keeps the last known values
+            self.assertIsNone(client.get_printer_properties(9))
+
+        def snap(properties, *features, **project):
+            info = {**self.IDLE, "features": [{"name": n, "value": v} for n, v in features]}
+            info["project"] = {**info["project"], **project}
+            return normalize_cloud_telemetry(7, {"info": info, "properties": properties})
+
+        full = snap(props, ("calibration_support", 1), ("vibration_compensation_support", 0), flush_volume=250)
+        self.assertEqual((full["extrude_supported"], full["assist"], full["flush_volume"]), (True, {"3": True, "5": False}, 250))
+        self.assertEqual(full["calibrations"], {
+            "auto_leveling": None, "shaper_calibration": False, "pid_calibration": True, "active_noise_reduction": True})
+        self.assertFalse(any(snap({"camera": 1}, ("calibration_support", 0))["calibrations"].values()))
+        self.assertIs(snap({"camera": 1})["extrude_supported"], False)
+        unknown = snap(None)
+        self.assertEqual((unknown["extrude_supported"], unknown["assist"], unknown["flush_volume"]), (None, None, None))
+
+    def test_calibration_assist_and_flush_over_lan(self):
+        session = AnycubicLanSession("10.0.0.2")
+        session.telemetry["connected"] = True
+        run = AnycubicPrinterAgent._run_lan_command
+        with mock.patch.object(session, "publish", return_value=True) as pub:
+            self.assertTrue(run(session, "calibrate", {"items": ["auto_leveling"]})[0])
+            self.assertEqual(pub.call_args.args[:2], ("levelling", "auto"))
+            self.assertTrue(run(session, "calibrate", {"items": ["pid_calibration", "auto_leveling", "bogus"]})[0])
+            self.assertEqual(pub.call_args.args, ("calibration", "start", {"target_items": ["auto_leveling", "pid_calibration"]}))
+            self.assertTrue(run(session, "flush_volume", {"value": 900})[0])
+            self.assertEqual(pub.call_args.args, ("multiColorBox", "setFlushVolume", {"flush_volume": 600}))
+            self.assertTrue(run(session, "assist", {"option": 3, "status": 0})[0])
+            self.assertEqual(pub.call_args_list[-2].args, ("properties", "write", {"assistant_settings": [{"option": 3, "value": 0}]}))
+            count = pub.call_count
+            self.assertFalse(run(session, "calibrate", {"items": []})[0])
+            self.assertEqual(pub.call_count, count)
+        session.apply_mqtt_report("properties", {"code": 404, "msg": "no such topic"})
+        self.assertEqual((session.telemetry["assist"], session.telemetry["last_error"]), (None, ""))
+        session.apply_mqtt_report("properties", {"code": 200, "data": {"assistant_settings": [{"option": 3, "value": 1}, {"option": 4, "value": 1}]}})
+        session.apply_mqtt_report("properties", {"code": 200, "data": {"assistant_settings": [{"option": 3, "value": 0}]}})
+        self.assertEqual(session.telemetry["assist"], {"3": False, "4": True})
+        self.assertIn("pid_calibration", session.telemetry["calibrations"])
+
+    def test_sent_target_temperature_is_shown_over_cloud(self):
+        from anycubic_orca_plugin.cloud import AnycubicCloudSession
+        client = AnycubicCloudClient(token="t")
+        session = AnycubicCloudSession(client, 7)
+        info = {**self.IDLE, "parameter": {"curr_nozzle_temp": 94, "curr_hotbed_temp": 25}}
+
+        def poll(nozzle, base=None, **project):
+            detail = {**(base or info), "parameter": {"curr_nozzle_temp": nozzle, "curr_hotbed_temp": 25}}
+            if project:
+                detail["project"] = {**detail["project"], **project}
+            with mock.patch.object(client, "get_printer_detail", return_value={"info": detail}):
+                return session.poll_once()["target_nozzle_temp"]
+
+        def send(command, **params):
+            with mock.patch.object(client, "control"), mock.patch.object(session, "refresh_async"):
+                session.control(command, params)
+            return session.public_telemetry()
+
+        self.assertEqual(poll(94), 0.0)
+        self.assertEqual(send("temp", heater="nozzle", value=210)["target_nozzle_temp"], 210.0)
+        self.assertEqual(session.public_telemetry()["target_bed_temp"], 0.0)
+        self.assertEqual(session.to_orca_push_status()["print"]["nozzle_target_temper"], 210.0)
+        self.assertEqual([poll(120), poll(209), poll(204)], [210.0] * 3)
+        self.assertEqual(poll(150), 0.0)  # switched off on the printer
+        both = send("preheat", nozzle=999, bed=60)
+        self.assertEqual((both["target_nozzle_temp"], both["target_bed_temp"]), (320.0, 60.0))
+        cool = send("preheat", nozzle=0, bed=0)
+        self.assertEqual((cool["target_nozzle_temp"], cool["target_bed_temp"]), (0.0, 0.0))
+        # A job brings its own targets; a change made during it is shown until the job reports a new one
+        send("temp", heater="nozzle", value=200)
+        job = {"settings": json.dumps({"target_nozzle_temp": 220})}
+        self.assertEqual(poll(200, self.PRINTING, **job), 220.0)
+        self.assertEqual(send("temp", heater="nozzle", value=230)["target_nozzle_temp"], 230.0)
+        self.assertEqual(poll(221, self.PRINTING, **job), 230.0)
+        self.assertEqual(poll(230, self.PRINTING, settings=json.dumps({"target_nozzle_temp": 235})), 235.0)
+        self.assertEqual(poll(200), 0.0)
 
     def test_expired_sign_in_is_not_shown_as_connected(self):
         client = AnycubicCloudClient(token="t")

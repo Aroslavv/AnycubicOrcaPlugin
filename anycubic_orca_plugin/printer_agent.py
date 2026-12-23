@@ -58,6 +58,8 @@ except ImportError:  # Allows importing & unit-testing outside embedded OrcaSlic
 from .camera_player import CAMERA_PLAYER_HTML
 from .cloud import (
     CLOUD_COMMANDS,
+    assist_option,
+    valid_calibrations,
     FAN_FIELDS,
     CAMERA_SNAPSHOT_HOST,
     CAMERA_SNAPSHOT_PORT,
@@ -377,7 +379,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.0.10"
+    AGENT_VERSION = "2.0.11"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -1216,6 +1218,16 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             ok = session.motor_off()
         elif cmd == "auto_level":
             ok = session.auto_level()
+        elif cmd == "calibrate":
+            items = valid_calibrations(p.get("items"))
+            if not items:
+                return False, "Select at least one calibration."
+            ok = session.calibrate(items)
+        elif cmd == "assist":
+            ok = session.set_assist(assist_option(p.get("option")), bool(p.get("status")))
+            session.publish("properties", "read", ["assistant_settings"], scope="web")
+        elif cmd == "flush_volume":
+            ok = session.set_flush_volume(int(p.get("value", 0)))
         elif cmd == "z_offset":
             ok = session.set_z_offset(float(p.get("offset", 0.0)))
         elif cmd == "airpure":
@@ -1452,6 +1464,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         if ax in ("X", "Y", "Z"):
             return self._run_native(dev_id, "jog", {"axis": ax, "delta": dist})
         if ax == "E":
+            if self.get_session() is None:
+                return -1  # over Cloud the length cannot be set, so an exact Device tab move is not possible
             return self._run_native(dev_id, "extrude", {"dir": "retract" if dist < 0 else "extrude", "dist": abs(dist), "speed": speed})
         return -1
 

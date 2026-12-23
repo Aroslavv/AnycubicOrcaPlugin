@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 _CLOUD_LOG_LOCK = threading.Lock()
@@ -371,13 +371,57 @@ ORDER_PAUSE, ORDER_RESUME, ORDER_STOP, ORDER_PRINT_SETTINGS = 2, 3, 4, 6
 ORDER_MOVE_AXIS, ORDER_MOTORS_OFF = 201, 1213
 ORDER_ACE_DRY, ORDER_ACE_FEED, ORDER_ACE_SET_SLOT, ORDER_ACE_AUTO_FEED = 1207, 1208, 1211, 1212
 ORDER_SET_TEMPERATURE, ORDER_SET_FAN, ORDER_SET_LIGHT, ORDER_SET_AI = 1216, 1221, 1233, 1243
+ORDER_CALIBRATE, ORDER_EXTRUDE = 1259, 1261
+ORDER_WRITE_PROPERTIES, ORDER_FLUSH_VOLUME = 1253, 1254
 
-# Commands that have a cloud order. Everything else (Z-offset, auto leveling, air purifier, G-code,
-# extrusion, printer storage) exists only on the printer's local MQTT interface.
+# Calibration name (same over LAN and Cloud) -> printer feature that announces it
+CALIBRATIONS = {
+    "auto_leveling": "auto_leveling_support",
+    "shaper_calibration": "vibration_compensation_support",
+    "pid_calibration": "calibration_support",
+    "active_noise_reduction": "calibration_support",
+}
+# assistant_settings option: 0 belt detection, 3 filament break alert, 4 filament jam alert, 5 remaining filament
+ASSIST_OPTIONS = frozenset({0, 3, 4, 5})
+
+
+def valid_calibrations(items: Any) -> List[str]:
+    return [name for name in CALIBRATIONS if name in (items or [])]
+
+
+def assist_option(value: Any) -> int:
+    option = int(value)
+    if option not in ASSIST_OPTIONS:
+        raise ValueError(f"unknown print assist option {option}")
+    return option
+
+
+def property_value(props: Any, key: str) -> Any:
+    raw = props.get(key) if isinstance(props, dict) else None
+    return raw["value"] if isinstance(raw, dict) and "value" in raw else raw
+
+
+def parse_assist_settings(props: Any) -> Optional[Dict[str, bool]]:
+    """{"3": True, ...} for the options the printer has; None = not reported. String keys survive JSON."""
+    rows = property_value(props, "assistant_settings")
+    if not isinstance(rows, list):
+        return None
+    out: Dict[str, bool] = {}
+    for row in rows:
+        try:
+            if int(row["option"]) in ASSIST_OPTIONS:
+                out[str(int(row["option"]))] = bool(int(row.get("value") or 0))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return out
+
+# Commands that have a cloud order. For everything else (Z-offset, air purifier, G-code, printer storage)
+# no cloud order is known, so it needs the printer's local MQTT interface.
 CLOUD_COMMANDS = frozenset({
     "pause", "resume", "stop", "speed", "temp", "preheat", "fan", "light",
     "home", "jog", "motor_off", "set_dry", "feed", "unfeed", "set_slot",
     "aux_fan", "box_fan", "auto_feed", "ai_detect",
+    "auto_level", "calibrate", "extrude", "extrude_stop", "assist", "flush_volume",
 })
 
 # Command -> field of the fan order / fan report (same names over LAN and Cloud)
@@ -388,6 +432,7 @@ _PRINT_STATUS = {
     1: "printing", 2: "finished", 3: "cancelled", 4: "downloading",
     5: "checking", 6: "preheating", 7: "slicing", 9: "leveling",
 }
+MAX_TARGET_TEMP = {"nozzle": 320, "bed": 120}
 ACTIVE_JOB_STATES = frozenset({"printing", "paused", "heating", "downloading", "checking", "preheating", "slicing", "leveling"})
 AUTH_EXPIRED_CODE = 10001
 
@@ -418,6 +463,8 @@ class AnycubicCloudClient:
         self.base_url = (base_url or CLOUD_API_BASES[self.region]).rstrip("/")
         self.timeout = float(timeout)
         self.client_version = client_version
+        self._properties: Dict[int, Tuple[Optional[Dict[str, Any]], float]] = {}
+        self._properties_changed_until = 0.0
         self.api_version = api_version
 
     def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -643,6 +690,25 @@ class AnycubicCloudClient:
             query={"printer_id": int(printer_id), "print_status": 1, "page": 1, "limit": int(limit)},
         )
 
+    def get_printer_properties(self, printer_id: int) -> Optional[Dict[str, Any]]:
+        """Device settings (print assist, extruder channels, ...); None = unknown. Cached between polls."""
+        pid = int(printer_id)
+        props, expires = self._properties.get(pid, (None, 0.0))
+        now = time.monotonic()
+        if now < expires:
+            return props
+        try:
+            raw = self.request("POST", "/v5/printer/properties/query", payload={"printer_id": pid, "properties": []})
+            if isinstance(raw, dict) and raw:
+                if props is None:
+                    cloud_log(f"Printer #{pid} properties: {sorted(raw)}")
+                props = raw
+        except AnycubicCloudError:
+            pass  # keep the last known values
+        ttl = 5.0 if now < self._properties_changed_until else 60.0
+        self._properties[pid] = (props, now + ttl)
+        return props
+
     def get_printer_detail(self, printer_id: int) -> Dict[str, Any]:
         """Fetch combined cloud printer info, live status, active project, ACE Pro box, and external shelf."""
         pid = int(printer_id)
@@ -703,6 +769,7 @@ class AnycubicCloudClient:
             "active_project": active_project,
             "multi_color_box": multi_box,
             "external_shelves": external_shelves,
+            "properties": self.get_printer_properties(pid),
         }
 
     # --- File upload & remote print ---
@@ -998,8 +1065,8 @@ class AnycubicCloudClient:
                 heat_type, bed = 1, int(p.get("value", 0))
             self._send_printer_order(pid, ORDER_SET_TEMPERATURE, {
                 "type": heat_type,
-                "target_hotbed_temp": max(0, min(120, bed)),
-                "target_nozzle_temp": max(0, min(320, nozzle)),
+                "target_hotbed_temp": max(0, min(MAX_TARGET_TEMP["bed"], bed)),
+                "target_nozzle_temp": max(0, min(MAX_TARGET_TEMP["nozzle"], nozzle)),
             })
         elif command in FAN_FIELDS:
             # One fan per order, as the official slicer sends it
@@ -1042,6 +1109,29 @@ class AnycubicCloudClient:
                 self._send_printer_order(pid, ORDER_MOVE_AXIS, {
                     "axis": axis, "move_type": 1 if delta > 0 else 0, "distance": distance,
                 })
+        elif command in ("auto_level", "calibrate"):
+            if job["busy"]:
+                raise AnycubicCloudError("Calibration cannot be started during a print.")
+            items = ["auto_leveling"] if command == "auto_level" else valid_calibrations(p.get("items"))
+            if not items:
+                raise AnycubicCloudError("Select at least one calibration.")
+            self._send_printer_order(pid, ORDER_CALIBRATE, {"target_items": items})
+        elif command == "assist":
+            self._send_printer_order(pid, ORDER_WRITE_PROPERTIES, {"assistant_settings": [
+                {"option": assist_option(p.get("option")), "value": 1 if p.get("status") else 0},
+            ]})
+            self._properties_changed_until = time.monotonic() + 30.0
+            self._properties[pid] = (self._properties.get(pid, (None, 0.0))[0], 0.0)
+        elif command == "flush_volume":
+            self._send_printer_order(pid, ORDER_FLUSH_VOLUME, {"flush_volume": max(0, min(600, int(p.get("value", 0))))})
+        elif command == "extrude":
+            # The printer heats the nozzle and decides the length itself; the order carries only the direction
+            if job["busy"]:
+                raise AnycubicCloudError("Filament cannot be extruded during a print.")
+            move_type = 0 if str(p.get("dir", "extrude")) == "retract" else 1
+            self._send_printer_order(pid, ORDER_EXTRUDE, {"operate_type": 1, "move_type": move_type})
+        elif command == "extrude_stop":
+            self._send_printer_order(pid, ORDER_EXTRUDE, {"operate_type": 0})
         elif command == "set_dry":
             on = bool(p.get("status", 1))
             self._send_project_order(pid, ORDER_ACE_DRY, 0, {"multi_color_box": [{
@@ -1519,6 +1609,14 @@ def normalize_cloud_telemetry(
         else [pstatus_param, param, param_settings, temp_dict, pstatus, machine_data, base, info, tools, adv]
     )
 
+    props = detail.get("properties")
+    try:
+        channels = None if not props else int(property_value(props, "head_channel_count") or 0)
+    except (TypeError, ValueError):
+        channels = None
+    calibration = _feature_flag(info, "calibration_support")
+    flush = _first_str([proj, act_proj, info, _as_dict(props)], ("flush_volume",), "")
+
     def _pick_target_temp(keys: tuple[str, ...]) -> float:
         first_seen: Optional[float] = None
         for src in target_temp_srcs:
@@ -1574,10 +1672,28 @@ def normalize_cloud_telemetry(
         "filaments": filaments,
         "drying_status": drying_status,
         "ace_boxes": ace_boxes,
+        # False only if the printer says so; None = not reported
+        "extrude_supported": None if channels is None else channels > 0,
+        "calibrations": {
+            name: False if calibration is False else _feature_flag(info, feature)
+            for name, feature in CALIBRATIONS.items()
+        },
+        "assist": parse_assist_settings(props),
+        "flush_volume": int(float(flush)) if flush.replace(".", "", 1).isdigit() else None,
         "files": {"local": [], "udisk": [], "video": []},
         "last_error": "",
         "last_error_code": 0,
     }
+
+
+def _feature_flag(info: Dict[str, Any], name: str) -> Optional[bool]:
+    features = info.get("features")
+    if isinstance(features, dict):
+        return bool(features[name]) if name in features else None
+    for item in features if isinstance(features, list) else []:
+        if isinstance(item, dict) and item.get("name") == name:
+            return bool(item.get("value", True))
+    return None
 
 
 def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
@@ -1746,6 +1862,49 @@ class AnycubicCloudSession:
             "drying_status": [],
             "files": {"local": [], "udisk": [], "video": []},
         }
+        # Outside a print the Cloud API does not report target temperatures, so the ones sent from here are kept
+        self._reported_targets: Dict[str, float] = {}
+        self._sent_targets: Dict[str, Dict[str, Any]] = {}
+
+    def _remember_targets(self, command: str, p: Dict[str, Any]) -> None:
+        if command == "preheat":
+            sent = {"nozzle": int(p.get("nozzle", 0)), "bed": int(p.get("bed", 0))}
+        elif command == "temp":
+            heater = "nozzle" if str(p.get("heater", "nozzle")) == "nozzle" else "bed"
+            sent = {heater: int(p.get("value", 0))}
+        else:
+            return
+        with self._lock:
+            if self._stop.is_set():
+                return
+            snap = dict(self._telemetry)
+            for heater, value in sent.items():
+                self._sent_targets[heater] = {
+                    "value": float(max(0, min(MAX_TARGET_TEMP[heater], value))),
+                    "reported": self._reported_targets.get(heater, 0.0),
+                    "active": snap.get("state") in ACTIVE_JOB_STATES,
+                    "reached": False,
+                }
+            self._apply_sent_targets(snap)
+            self._telemetry = snap
+        if self.on_telemetry_cb:
+            self.on_telemetry_cb(dict(snap))
+
+    def _apply_sent_targets(self, snap: Dict[str, Any]) -> None:
+        """Show a sent target until the reported one changes, a job starts or ends, or the heater leaves it."""
+        for heater, sent in list(self._sent_targets.items()):
+            current = float(snap.get(f"{heater}_temp") or 0.0)
+            off_by = abs(current - sent["value"])
+            sent["reached"] = sent["reached"] or off_by <= 5
+            if (
+                self._reported_targets.get(heater, 0.0) != sent["reported"]
+                or (snap.get("state") in ACTIVE_JOB_STATES) != sent["active"]
+                or (sent["value"] > 0 and sent["reached"] and off_by > 15)  # changed on the printer itself
+            ):
+                del self._sent_targets[heater]
+                snap[f"target_{heater}_temp"] = self._reported_targets.get(heater, 0.0)
+            else:
+                snap[f"target_{heater}_temp"] = sent["value"]
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -1763,6 +1922,8 @@ class AnycubicCloudSession:
         with self._lock:
             if self._stop.is_set():  # the user switched printers while this request was in flight
                 return snap
+            self._reported_targets = {h: float(snap.get(f"target_{h}_temp") or 0.0) for h in MAX_TARGET_TEMP}
+            self._apply_sent_targets(snap)
             self._telemetry = snap
         if not self._connected_notified:
             self._connected_notified = True
@@ -1819,6 +1980,7 @@ class AnycubicCloudSession:
 
     def control(self, command: str, params: Optional[Dict[str, Any]] = None) -> None:
         self.client.control(self.printer_id, command, params)
+        self._remember_targets(command, params or {})
         self.refresh_async(delay=1.5)
 
 

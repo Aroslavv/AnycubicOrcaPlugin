@@ -25,6 +25,8 @@ if _VENDOR_DIR not in sys.path:
 import pyaes  # noqa: E402
 import paho.mqtt.client as mqtt  # noqa: E402
 
+from .cloud import CALIBRATIONS, parse_assist_settings  # noqa: E402
+
 PRINTER_HTTP_PORT = 18910
 PRINTER_MQTT_PORT = 9883
 CLIENT_USER_AGENT = "AnycubicSlicerNext/2.0.0.7"
@@ -276,6 +278,10 @@ class AnycubicLanSession:
             "ace_boxes": [],
             "files": {"local": [], "udisk": [], "video": []},
             "skipped_objects": [],
+            # Stay None on firmware without the "properties" topic; the page then hides these controls
+            "assist": None,
+            "calibrations": None,
+            "flush_volume": None,
             "last_error": "",
             "last_error_code": 0,
         }
@@ -401,6 +407,7 @@ class AnycubicLanSession:
         for q_type in ("tempature", "fan", "status", "peripherie", "multiColorBox", "extfilbox", "info", "light", "extrudeControl"):
             action = "getInfo" if q_type in ("multiColorBox", "extfilbox", "extrudeControl") else "query"
             self.publish(q_type, action, None, scope="slicer")
+        self.publish("properties", "read", ["assistant_settings"], scope="web")
 
     def _on_mqtt_message(self, client: Any, userdata: Any, msg: Any) -> None:
         try:
@@ -418,6 +425,14 @@ class AnycubicLanSession:
         msg_str = str(payload.get("msg") or "")
         state_str = str(payload.get("state") or "")
         data = payload.get("data")
+
+        if topic_type == "properties":
+            assist = parse_assist_settings(data) if code in (0, 200) else None
+            if assist is not None:
+                with self._lock:  # reports may carry only the changed options
+                    self.telemetry["assist"] = {**(self.telemetry["assist"] or {}), **assist}
+                    self.telemetry["calibrations"] = {name: None for name in CALIBRATIONS}
+            return
 
         with self._lock:
             if (code not in (0, 200) or state_str in ("failed", "abnormal")) and msg_str:
@@ -770,6 +785,18 @@ class AnycubicLanSession:
 
     def auto_level(self) -> bool:
         return self.publish("levelling", "auto", None, scope="web")
+
+    def calibrate(self, items: List[str]) -> bool:
+        if items == ["auto_leveling"]:
+            return self.auto_level()
+        return bool(items) and self.publish("calibration", "start", {"target_items": items}, scope="web")
+
+    def set_assist(self, option: int, on: bool) -> bool:
+        data = {"assistant_settings": [{"option": option, "value": 1 if on else 0}]}
+        return self.publish("properties", "write", data, scope="web")
+
+    def set_flush_volume(self, volume: int) -> bool:
+        return self.publish("multiColorBox", "setFlushVolume", {"flush_volume": max(0, min(600, volume))}, scope="web")
 
     def set_z_offset(self, offset_mm: float) -> bool:
         return self.publish("zoff", "set", {"zoff": float(offset_mm)}, scope="web")
