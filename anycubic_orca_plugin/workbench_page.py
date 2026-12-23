@@ -1183,7 +1183,7 @@ function refreshControls() {
   el('btnLightOff').classList.toggle('current', shownLight === false);
   el('btnAiOn').classList.toggle('current', lastChoice.ai === true);
   el('btnAiOff').classList.toggle('current', lastChoice.ai === false);
-  el('chamberFans').hidden = !/\bS1\b/i.test(`${t.model || ''} ${t.device_name || ''}`) && !['20025', '20028'].includes(String(t.model_id || ''));
+  el('chamberFans').hidden = !/\bS1\b/i.test(`${t.model || ''} ${t.device_name || ''}`) && !['20025', '20029', '20031'].includes(String(t.model_id || ''));
 
   // Connection, camera and account
   const ip = el('ipInput').value.trim();

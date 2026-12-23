@@ -437,6 +437,47 @@ ACTIVE_JOB_STATES = frozenset({"printing", "paused", "heating", "downloading", "
 AUTH_EXPIRED_CODE = 10001
 
 
+def add_paint_info(content: bytes) -> bytes:
+    """Write the filaments a G-code really uses into it, as Anycubic Slicer Next does.
+
+    OrcaSlicer lists every filament of the project. Without paint_info a print repeated on the printer's
+    screen can show the first listed material instead of the used one. Moves and temperatures are not touched.
+    """
+    header_end = content.find(b"; HEADER_BLOCK_END")
+    if header_end < 0 or b"\n; paint_info = " in content:
+        return content
+
+    def setting(name: bytes) -> str:
+        start = content.rfind(b"\n; " + name + b" = ")
+        if start < 0:
+            return ""
+        end = content.find(b"\n", start + 1)
+        line = content[start + 1:end if end >= 0 else len(content)]
+        return line.split(b" = ", 1)[1].decode("utf-8", errors="replace").strip()
+
+    types = [t.strip().strip('"') for t in setting(b"filament_type").split(";")]
+    colors = setting(b"filament_colour").split(";")
+    paint = []
+    try:
+        for index, used in enumerate(setting(b"filament used [mm]").split(",")):
+            if float(used or 0) <= 0:
+                continue
+            color = colors[index].strip().lstrip("#")
+            paint.append({
+                "material_type": types[index],
+                "paint_color": [int(color[i:i + 2], 16) for i in (0, 2, 4)],
+                "paint_index": index,
+            })
+    except (IndexError, ValueError):
+        return content
+    if not paint:
+        return content
+    nl = b"\r\n" if b"\r\n" in content[:header_end] else b"\n"
+    line = b"; paint_info = " + json.dumps(paint, separators=(",", ":")).encode("utf-8") + nl
+    tail = nl + b"; ams_info = begin" + nl + line + b"; ams_info = end" + nl
+    return content[:header_end] + line + content[header_end:] + tail
+
+
 class AnycubicCloudError(RuntimeError):
     """Raised when an Anycubic Cloud API call fails."""
 
@@ -799,6 +840,7 @@ class AnycubicCloudClient:
     ) -> Dict[str, Any]:
         """Upload raw .gcode or .gcode.3mf bytes to Anycubic Cloud storage and register the file."""
         clean_name = Path(filename or "print.gcode").name
+        content = add_paint_info(content)
         filesize = len(content)
         if filesize <= 0:
             raise AnycubicCloudError("Cannot upload an empty file to Anycubic Cloud")

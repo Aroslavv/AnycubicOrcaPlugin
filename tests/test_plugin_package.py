@@ -16,7 +16,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.11-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.12-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -130,7 +130,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.0.11", meta)
+            self.assertIn("Version: 2.0.12", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -301,7 +301,11 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
         self.assertEqual(len(push["ams"]["ams"][1]["tray"]), 4)
 
     def test_model_mapping_and_ams_params(self):
-        self.assertEqual(map_model_id_to_orca("20031"), "anycubic-anycubic-kobra-4")
+        self.assertEqual(map_model_id_to_orca("20028"), "anycubic-anycubic-kobra-4")
+        self.assertEqual(map_model_id_to_orca("20029"), "anycubic-anycubic-kobra-s1-max")
+        self.assertEqual(map_model_id_to_orca("20032"), "anycubic-anycubic-kobra-3-max-v2")
+        self.assertEqual(map_model_id_to_orca("", "Anycubic Kobra S1 Max"), "anycubic-anycubic-kobra-s1-max")
+        self.assertEqual(map_model_id_to_orca("", "Anycubic Kobra S1"), "anycubic-anycubic-kobra-s1")
         self.assertEqual(map_model_id_to_orca("20030"), "anycubic-anycubic-kobra-x")
 
         params = types.SimpleNamespace(
@@ -1207,6 +1211,123 @@ class TestCloudControl(unittest.TestCase):
             session.start_local_print_task("a.gcode", source="udisk")
         self.assertEqual(pub.call_args.args[2]["filetype"], 2)
 
+    @staticmethod
+    def _two_printers():
+        def detail(self_client, printer_id):
+            kind, model = {7: ("PLA", "Anycubic Kobra S1"), 8: ("PETG", "Anycubic Kobra S1 Max")}[printer_id]
+            slots = [{"index": i, "type": kind, "color": [printer_id, 0, 0], "status": 5} for i in range(4)]
+            return {"info": {**TestCloudControl.IDLE, "id": printer_id, "model": model, "name": model},
+                    "multi_color_box": [{"id": 0, "slots": slots}]}
+        return mock.patch.object(AnycubicCloudClient, "get_printer_detail", autospec=True, side_effect=detail)
+
+    @staticmethod
+    def _wait(cond):
+        import time
+        end = time.time() + 3
+        while not cond() and time.time() < end:
+            time.sleep(0.01)
+        return cond()
+
+    def test_two_cloud_printers_never_swap_filaments(self):
+        agent = AnycubicPrinterAgent()
+        seen = {"7": set(), "8": set()}
+
+        def on_local(dev_id, raw):
+            for unit in json.loads(raw).get("print", {}).get("ams", {}).get("ams", []):
+                seen[dev_id].update(t["tray_type"] for t in unit["tray"])
+
+        agent.set_on_local_message_fn(on_local)
+        pushall = json.dumps({"pushing": {"command": "pushall"}})
+        with self._two_printers(), tempfile.TemporaryDirectory() as td:
+            agent.configure_cloud("tok", "en")
+            agent.connect_cloud_printer(7, "S1")
+            try:
+                self.assertTrue(self._wait(lambda: seen["7"]))
+                # OrcaSlicer asks about the other printer while the S1 is the active one
+                for ask in (
+                    lambda: agent.fetch_filament_info("8", 0),
+                    lambda: agent.send_message_to_printer("8", pushall, 0, 0),
+                    lambda: agent.send_message("8", pushall, 0, 0),
+                    lambda: agent.command_ams_refresh_rfid("8", 0, 0, 1, True),
+                ):
+                    seen["8"].clear()
+                    ask()
+                    self.assertTrue(self._wait(lambda: seen["8"] and not agent._status_fetches))
+                    self.assertEqual(seen["8"], {"PETG"})
+                # Its model comes from the account's list, not from the active printer
+                agent.update_cached_cloud_printers([{"id": 7, "name": "A", "model": "Anycubic Kobra S1"},
+                                                    {"id": 8, "name": "B", "model": "Anycubic Kobra S1 Max"}])
+                found = types.SimpleNamespace()
+                self.assertEqual(agent.bind_detect("8", "", found), 0)
+                self.assertEqual(found.dev_name, "B (Cloud)")
+                self.assertIn("max", found.model_id)
+                # A job for the other printer is described with the rolls of that printer
+                gcode = pathlib.Path(td) / "a.gcode"
+                gcode.write_text("G28\n")
+                job = types.SimpleNamespace(filename=str(gcode), project_name="a", dev_id="8", dev_ip="cloud.anycubic.com",
+                                            ams_mapping="[2]")
+                with mock.patch.object(AnycubicCloudClient, "upload_bytes", return_value={"file_id": 1}), \
+                     mock.patch.object(AnycubicCloudClient, "start_print") as start:
+                    self.assertEqual(agent.start_print(job, None, None, None), 0)
+                self.assertEqual(start.call_args.kwargs["printer_id"], 8)
+                self.assertEqual(start.call_args.kwargs["ams_box_mapping"][0]["material_type"], "PETG")
+                # A late answer from the previous printer is dropped after switching
+                old = agent.get_cloud_session()
+                agent.connect_cloud_printer(8, "S1 Max")
+                self.assertTrue(self._wait(lambda: agent.get_cloud_session().public_telemetry()["filaments"]))
+                seen["7"].clear()
+                old.on_telemetry_cb(old.public_telemetry())
+                self.assertEqual(seen, {"7": set(), "8": {"PETG"}})
+            finally:
+                agent.disconnect_printer()
+
+    def test_two_lan_printers_are_not_mixed_up(self):
+        agent = AnycubicPrinterAgent()
+        got = []
+        agent.set_on_local_message_fn(lambda dev_id, raw: got.append(dev_id))
+        started = []
+
+        def start(session):
+            session.device_id = "id-" + session.ip
+            session.telemetry.update(connected=True, cn="cn-" + session.ip)
+
+        def fake_print(session, **kwargs):
+            started.append(session.ip)
+            return True
+
+        with mock.patch.object(AnycubicLanSession, "start", start), \
+             mock.patch.object(AnycubicLanSession, "publish", return_value=True) as publish, \
+             mock.patch.object(AnycubicLanSession, "upload_file_bytes", return_value=(True, "")), \
+             mock.patch.object(AnycubicLanSession, "start_local_print_task", autospec=True, side_effect=fake_print), \
+             mock.patch.object(AnycubicCloudClient, "start_print") as cloud_print, \
+             tempfile.TemporaryDirectory() as td:
+            agent.connect_lan_ip("10.0.0.1")
+            for own in ("cn-10.0.0.1", "id-10.0.0.1", "anycubic-10-0-0-1", "10.0.0.1"):
+                self.assertTrue(agent.fetch_filament_info(own, 0))
+                self.assertEqual(set(got), {own})
+                got.clear()
+            publish.reset_mock()
+            self.assertFalse(agent.fetch_filament_info("cn-10.0.0.2", 0))
+            self.assertEqual(agent.command_set_nozzle("cn-10.0.0.2", 200, 1, True), -1)
+            self.assertEqual(agent.send_message_to_printer("cn-10.0.0.2", json.dumps({"print": {"command": "stop"}}), 0, 0), -1)
+            self.assertEqual(got, [])
+            publish.assert_not_called()
+            self.assertEqual(agent.command_set_nozzle("cn-10.0.0.1", 200, 1, True), 0)
+
+            gcode = pathlib.Path(td) / "a.gcode"
+            gcode.write_text("G28\n")
+            job = types.SimpleNamespace(filename=str(gcode), project_name="a", dev_id="cn-10.0.0.2", dev_ip="10.0.0.2")
+            self.assertEqual(agent.start_local_print(job, None, None), 0)
+            # A LAN job never goes to the Cloud printer selected in the Workbench
+            agent.disconnect_printer()
+            agent.configure_cloud("tok", "en")
+            agent._selected_cloud_printer_id = 7
+            self.assertEqual(agent.start_local_print(job, None, None), 0)
+            self.assertEqual(agent.start_print(job, None, None, None), 0)
+            self.assertEqual(started, ["10.0.0.2"] * 3)
+            cloud_print.assert_not_called()
+            agent.disconnect_printer()
+
     def test_agent_routes_page_and_device_tab_to_cloud(self):
         import time
         agent = AnycubicPrinterAgent()
@@ -1298,6 +1419,27 @@ class TestCloudControl(unittest.TestCase):
         session.apply_mqtt_report("properties", {"code": 200, "data": {"assistant_settings": [{"option": 3, "value": 0}]}})
         self.assertEqual(session.telemetry["assist"], {"3": False, "4": True})
         self.assertIn("pid_calibration", session.telemetry["calibrations"])
+
+    def test_paint_info_is_added_like_in_the_official_slicer(self):
+        from anycubic_orca_plugin.cloud import add_paint_info
+        gcode = (
+            "; HEADER_BLOCK_START\n; filament: 4\n; HEADER_BLOCK_END\nT3 ; change extruder\nG1 X1 E1\n"
+            "; CONFIG_BLOCK_START\n; filament_colour = #212721;#EE00EE;#FF6A14;#0047BB;#0047BB\n"
+            "; filament_type = PETG;PETG;PETG;PLA;PLA\n; CONFIG_BLOCK_END\n"
+            "; filament used [mm] = 0.00, 0.00, 0.00, 16410.41, 0.00\n"
+        ).encode()
+        line = b'; paint_info = [{"material_type":"PLA","paint_color":[0,71,187],"paint_index":3}]\n'
+        out = add_paint_info(gcode)
+        self.assertIn(line + b"; HEADER_BLOCK_END\n", out)
+        self.assertTrue(out.endswith(b"; ams_info = begin\n" + line + b"; ams_info = end\n"))
+        self.assertEqual(out.replace(line, b"").replace(b"\n; ams_info = begin\n; ams_info = end\n", b""), gcode)
+        self.assertEqual(add_paint_info(out), out)
+        two = add_paint_info(gcode.replace(b"= 0.00, 0.00", b"= 5.00, 0.00"))
+        self.assertIn(b'"material_type":"PETG","paint_color":[33,39,33],"paint_index":0},{"material_type":"PLA"', two)
+        crlf = add_paint_info(gcode.replace(b"\n", b"\r\n"))
+        self.assertIn(line[:-1] + b"\r\n; HEADER_BLOCK_END\r\n", crlf)
+        for other in (b"PK\x03\x04zip", b"G28\n", b"", gcode.replace(b"16410.41", b"0.00"), gcode.replace(b"PETG;PETG;PETG;PLA;PLA", b"PLA")):
+            self.assertEqual(add_paint_info(other), other)
 
     def test_sent_target_temperature_is_shown_over_cloud(self):
         from anycubic_orca_plugin.cloud import AnycubicCloudSession

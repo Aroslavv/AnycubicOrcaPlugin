@@ -39,7 +39,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$PluginVersion = "2.0.11"
+$PluginVersion = "2.0.12"
 $PluginPrefix  = "anycubic_orca_plugin-"
 $WheelName     = "$PluginPrefix$PluginVersion-py3-none-any.whl"
 

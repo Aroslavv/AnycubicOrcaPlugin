@@ -33,6 +33,7 @@ CLIENT_USER_AGENT = "AnycubicSlicerNext/2.0.0.7"
 CLIENT_BBL_VERSION = "01.03.09.04"
 
 # Known Anycubic modelId -> human-friendly model name + OrcaSlicer model_id slug
+# Numbers as in the machine table of the official slicer
 MODEL_ID_MAP: Dict[str, Tuple[str, str]] = {
     "20021": ("Anycubic Kobra 2 Pro", "anycubic-anycubic-kobra-2-pro"),
     "20022": ("Anycubic Kobra 2 Plus", "anycubic-anycubic-kobra-2-plus"),
@@ -41,10 +42,11 @@ MODEL_ID_MAP: Dict[str, Tuple[str, str]] = {
     "20025": ("Anycubic Kobra S1", "anycubic-anycubic-kobra-s1"),
     "20026": ("Anycubic Kobra 3 Max", "anycubic-anycubic-kobra-3-max"),
     "20027": ("Anycubic Kobra 3 V2", "anycubic-anycubic-kobra-3-v2"),
-    "20028": ("Anycubic Kobra S1 Max", "anycubic-anycubic-kobra-s1-max"),
-    "20029": ("Anycubic Kobra 3 Max V2", "anycubic-anycubic-kobra-3-max-v2"),
+    "20028": ("Anycubic Kobra 4", "anycubic-anycubic-kobra-4"),
+    "20029": ("Anycubic Kobra S1 Max", "anycubic-anycubic-kobra-s1-max"),
     "20030": ("Anycubic Kobra X", "anycubic-anycubic-kobra-x"),
-    "20031": ("Anycubic Kobra 4", "anycubic-anycubic-kobra-4"),
+    "20031": ("Anycubic Kobra S1 V2", "anycubic-anycubic-kobra-s1"),  # OrcaSlicer has no S1 V2 profile yet
+    "20032": ("Anycubic Kobra 3 Max V2", "anycubic-anycubic-kobra-3-max-v2"),
 }
 
 
@@ -101,7 +103,8 @@ def map_model_id_to_orca(model_id: str, device_name: str = "") -> str:
     if mid in MODEL_ID_MAP:
         return MODEL_ID_MAP[mid][1]
     name_low = (device_name or "").lower()
-    for _k, (friendly, slug) in MODEL_ID_MAP.items():
+    # Longest name first, so that "Kobra S1 Max" is not taken for a "Kobra S1"
+    for friendly, slug in sorted(MODEL_ID_MAP.values(), key=lambda m: -len(m[0])):
         if friendly.lower().replace("anycubic ", "") in name_low:
             return slug
     return f"anycubic-model-{mid}" if mid else "anycubic-anycubic-kobra-3"

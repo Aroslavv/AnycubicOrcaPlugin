@@ -58,6 +58,7 @@ except ImportError:  # Allows importing & unit-testing outside embedded OrcaSlic
 from .camera_player import CAMERA_PLAYER_HTML
 from .cloud import (
     CLOUD_COMMANDS,
+    add_paint_info,
     assist_option,
     valid_calibrations,
     FAN_FIELDS,
@@ -70,6 +71,8 @@ from .cloud import (
     build_oauth_login_url,
     build_orca_get_version_payload,
     cloud_log,
+    cloud_telemetry_to_orca_push_status,
+    normalize_cloud_telemetry,
     open_url_in_browser,
 )
 from .protocol import (
@@ -97,6 +100,9 @@ _IDLE_CAMERA_JPEG = base64.b64decode(
     "EhYlOERtZ00YIzdAUWhxXDFATldneXhlSFxfYnBkZ2P/wAALCAABAAEBAREA/8QAFAABAAAAAAAA"
     "AAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AH//Z"
 )
+
+
+CLOUD_HOST = "cloud.anycubic.com"  # what OrcaSlicer gets as the "address" of a Cloud printer
 
 
 class CameraSnapshotServer:
@@ -295,7 +301,11 @@ def extract_printable_gcode(path: Path, project_name: str = "", plate_index: int
     return f"{stem}{path.suffix or '.gcode'}", raw
 
 
-def build_anycubic_ams_mapping_from_params(params: Any, session: Optional[Any]) -> List[Dict[str, Any]]:
+def _is_lan_host(host: str) -> bool:
+    return host != CLOUD_HOST and ("." in host or ":" in host)
+
+
+def build_anycubic_ams_mapping_from_params(params: Any, filaments: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """Translate OrcaSlicer PrintParams ams_mapping / ams_mapping2 / ams_mapping_info into Anycubic ams_box_mapping."""
     raw_info = getattr(params, "ams_mapping_info", "") or ""
     raw_idx2 = getattr(params, "ams_mapping2", "") or ""
@@ -317,8 +327,7 @@ def build_anycubic_ams_mapping_from_params(params: Any, session: Optional[Any]) 
         except Exception:
             pass
 
-    fils = session.public_telemetry().get("filaments", []) if session else []
-    by_slot = {int(f.get("slot", -1)): f for f in fils if int(f.get("slot", -1)) >= 0}
+    by_slot = {int(f.get("slot", -1)): f for f in filaments or [] if int(f.get("slot", -1)) >= 0}
 
     mapping: List[Dict[str, Any]] = []
     if raw_info:
@@ -379,7 +388,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.0.11"
+    AGENT_VERSION = "2.0.12"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -398,6 +407,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             on_snapshot_poll=self._on_device_tab_snapshot_poll
         )
         self._session: Optional[AnycubicLanSession] = None
+        self._lan_dev_id: str = ""  # the id OrcaSlicer uses for the printer of the LAN session
         self._cloud_session: Optional[AnycubicCloudSession] = None
         self._cached_cloud_printers: List[Dict[str, Any]] = []
         self._cloud_client: Optional[AnycubicCloudClient] = None
@@ -405,6 +415,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         self._discovery_thread: Optional[threading.Thread] = None
         self._page_listeners: List[Callable[[Dict[str, Any]], None]] = []
         self._version_pushed_for: Dict[str, str] = {}
+        self._status_fetches: set[int] = set()  # Cloud printers whose status is being fetched for OrcaSlicer
 
         # OrcaSlicer host callbacks
         self._on_ssdp_msg_fn: Optional[Callable[[str], None]] = None
@@ -666,7 +677,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             msg = {
                 "dev_id": str(pid),
                 "dev_name": dev_name,
-                "dev_ip": "cloud.anycubic.com",
+                "dev_ip": CLOUD_HOST,
                 "dev_type": map_model_id_to_orca(mid, model_name),
                 "dev_signal": "-40" if online else "-90",
                 "connect_type": "lan",
@@ -714,9 +725,12 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         self.disconnect_printer()
 
         target_id = str(pid)
+        printer_name = printer_name or self._cloud_printer_name(pid)
         self._version_pushed_for.pop(target_id, None)
 
         def _on_conn(ok: bool, resolved_dev_id: str, msg: str) -> None:
+            if self.get_cloud_session() is not csess:
+                return  # late answer from a printer that is no longer active
             with self._lock:
                 if ok:
                     self._selected_dev_id = target_id
@@ -725,8 +739,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             if ok and self._on_printer_connected_fn:
                 self._on_printer_connected_fn(target_id)
             if ok:
-                csess = self.get_cloud_session()
-                snap = csess.public_telemetry() if csess is not None else {}
+                snap = csess.public_telemetry()
                 self._push_version_info(
                     target_id,
                     firmware=str(snap.get("firmware") or ""),
@@ -736,6 +749,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             self._notify_pages({"type": "connection", "connected": ok, "ip": f"Cloud #{pid}", "dev_id": target_id, "message": msg})
 
         def _on_telem(snap: Dict[str, Any]) -> None:
+            if self.get_cloud_session() is not csess:
+                return
             # Announce to OrcaSlicer Device tab with full model info if not yet cached
             if self._on_ssdp_msg_fn:
                 self._announce_cloud_printers_to_orca([{
@@ -752,14 +767,13 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 product_name=str(snap.get("model") or printer_name or "Anycubic Printer"),
             )
             # Push Bambu-compatible telemetry to OrcaSlicer native Device tab
-            if self._cloud_session:
-                self._dispatch_orca_message(target_id, self._cloud_session.to_orca_push_status())
+            self._dispatch_orca_message(target_id, csess.to_orca_push_status())
             self._notify_pages({"type": "telemetry", "data": snap})
 
         csess = AnycubicCloudSession(
             client=client,
             printer_id=pid,
-            printer_name=printer_name or self._selected_cloud_printer_name,
+            printer_name=printer_name,
             poll_interval=5.0,
             on_connect_cb=_on_conn,
             on_telemetry_cb=_on_telem,
@@ -941,20 +955,90 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         return snap_url.replace("/snapshot.jpg", "/workbench.html") if snap_url else ""
 
     def fetch_filament_info(self, dev_id: str, sync_mode: int) -> bool:
-        session = self.get_session()
-        if session:
-            session.publish("multiColorBox", "getInfo", None, scope="slicer")
-            session.publish("extfilbox", "getInfo", None, scope="slicer")
-            return True
+        return self._push_printer_state(dev_id)
+
+    # --- Which printer is meant: only one is connected at a time, but OrcaSlicer may ask about any of them ---
+
+    def _lan_session_of(self, dev_id: str) -> Optional[AnycubicLanSession]:
+        """The LAN session, if it belongs to this printer (or no printer is named)."""
+        with self._lock:
+            session, lan_dev_id = self._session, self._lan_dev_id
+        did = str(dev_id or "").strip()
+        if session is None or not did:
+            return session
+        known = {lan_dev_id, session.ip, session.device_id, str(session.telemetry.get("cn") or ""),
+                 f"anycubic-{session.ip.replace('.', '-')}"}
+        return session if did in known else None
+
+    def _cloud_session_of(self, dev_id: str) -> Optional[AnycubicCloudSession]:
+        """The Cloud session, if it is the active one and belongs to this printer (or no printer is named)."""
         csess = self.get_cloud_session()
-        if csess is not None:
-            target = str(dev_id or csess.printer_id)
-            snap = csess.public_telemetry()
+        did = str(dev_id or "").strip()
+        if csess is None or self.get_session() is not None or (did and did != str(csess.printer_id)):
+            return None
+        return csess
+
+    def _cloud_printer_name(self, printer_id: int) -> str:
+        with self._lock:
+            if printer_id == self._selected_cloud_printer_id and self._selected_cloud_printer_name:
+                return self._selected_cloud_printer_name
+            for p in self._cached_cloud_printers:
+                if int(p.get("id") or p.get("printer_id") or 0) == printer_id:
+                    return str(p.get("name") or p.get("printer_name") or p.get("model") or "")
+        return ""
+
+    def _fetch_cloud_snapshot(self, client: AnycubicCloudClient, printer_id: int) -> Dict[str, Any]:
+        name = self._cloud_printer_name(printer_id)
+        return normalize_cloud_telemetry(printer_id, client.get_printer_detail(printer_id), fallback_name=name)
+
+    def _push_printer_state(self, dev_id: str) -> bool:
+        """Send OrcaSlicer the version, status and filaments of exactly this printer, never those of another one."""
+        did = str(dev_id or "").strip()
+        session = self._lan_session_of(did)
+        csess = self._cloud_session_of(did)
+        active = session or csess
+        if active is not None:
+            snap = active.public_telemetry()
+            target = did or str(csess.printer_id if csess is not None else self._lan_dev_id or snap.get("device_id") or "")
             self._push_version_info(target, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
-            self._dispatch_orca_message(target, csess.to_orca_push_status())
-            csess.refresh_async()
+            self._dispatch_orca_message(target, active.to_orca_push_status())
+            if session is not None:
+                session.query_all()
+            else:
+                csess.refresh_async()
             return True
-        return False
+
+        # Another printer of the Cloud account: ask the Cloud about it instead of using the active one
+        client = self.get_cloud_client()
+        if client is None or not did.isdigit() or int(did) <= 0:
+            return False
+        pid = int(did)
+        with self._lock:
+            if pid in self._status_fetches:
+                return True
+            self._status_fetches.add(pid)
+
+        def _run() -> None:
+            try:
+                snap = self._fetch_cloud_snapshot(client, pid)
+                self._push_version_info(did, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
+                self._dispatch_orca_message(did, cloud_telemetry_to_orca_push_status(snap))
+            except Exception as exc:
+                cloud_log(f"Cloud status of printer #{pid} failed: {exc}")
+            finally:
+                with self._lock:
+                    self._status_fetches.discard(pid)
+
+        threading.Thread(target=_run, daemon=True).start()
+        return True
+
+    def _push_printer_version(self, dev_id: str) -> None:
+        active = self._lan_session_of(dev_id) or self._cloud_session_of(dev_id)
+        if active is None:
+            self._push_printer_state(dev_id)
+            return
+        snap = active.public_telemetry()
+        self._push_version_info(dev_id, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
 
     # --- Callback setters ---
 
@@ -1050,15 +1134,20 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     def bind_detect(self, dev_ip: str, sec_link: str, detect: Any) -> int:
         ip_clean = (dev_ip or "").strip()
-        if ip_clean == "cloud.anycubic.com" or ip_clean.isdigit():
-            csess = self.get_cloud_session()
-            snap = csess.public_telemetry() if csess is not None else {}
+        if ip_clean == CLOUD_HOST or ip_clean.isdigit():
             pid = int(ip_clean) if ip_clean.isdigit() else self._selected_cloud_printer_id
             if pid > 0:
-                model_name = str(snap.get("model") or self._selected_cloud_printer_name or "Anycubic Printer")
+                csess = self.get_cloud_session()
+                snap = csess.public_telemetry() if csess is not None and csess.printer_id == pid else {}
+                name = self._cloud_printer_name(pid)
+                if not snap:
+                    with self._lock:
+                        cached = next((p for p in self._cached_cloud_printers if int(p.get("id") or p.get("printer_id") or 0) == pid), {})
+                    snap = {"model": cached.get("model") or cached.get("machine_name"), "model_id": cached.get("machine_type") or cached.get("model_id")}
+                model_name = str(snap.get("model") or name or "Anycubic Printer")
                 detect.dev_id = str(pid)
                 detect.model_id = map_model_id_to_orca(str(snap.get("model_id") or ""), model_name)
-                detect.dev_name = f"{snap.get('device_name') or self._selected_cloud_printer_name or model_name} (Cloud)"
+                detect.dev_name = f"{snap.get('device_name') or name or model_name} (Cloud)"
                 detect.version = str(snap.get("firmware") or "1.0.0")
                 detect.bind_state = "free"
                 detect.connect_type = "lan"
@@ -1098,7 +1187,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
     def connect_printer(self, params: Any) -> int:
         host = str(getattr(params, "host", "") or "").strip()
         dev_id = str(getattr(params, "dev_id", "") or "").strip()
-        if host == "cloud.anycubic.com" or (dev_id.isdigit() and self.get_cloud_client() is not None):
+        if host == CLOUD_HOST or (dev_id.isdigit() and self.get_cloud_client() is not None):
             pid = int(dev_id) if dev_id.isdigit() else self._selected_cloud_printer_id
             if pid > 0:
                 return self.connect_cloud_printer(pid)
@@ -1121,6 +1210,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             pass
 
         def _on_conn(ok: bool, resolved_dev_id: str, msg: str) -> None:
+            if self.get_session() is not session:
+                return  # late answer from a printer that is no longer active
             target_id = dev_id or resolved_dev_id or ip
             with self._lock:
                 if ok and not self._selected_dev_id:
@@ -1130,8 +1221,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             if ok and self._on_printer_connected_fn:
                 self._on_printer_connected_fn(target_id)
             if ok:
-                sess = self.get_session()
-                snap = sess.public_telemetry() if sess is not None else {}
+                snap = session.public_telemetry()
                 self._push_version_info(
                     target_id,
                     firmware=str(snap.get("firmware") or ""),
@@ -1141,19 +1231,21 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             self._notify_pages({"type": "connection", "connected": ok, "ip": ip, "dev_id": target_id, "message": msg})
 
         def _on_telem(snap: Dict[str, Any]) -> None:
+            if self.get_session() is not session:
+                return
             target_id = dev_id or snap.get("device_id") or ip
             self._push_version_info(
                 target_id,
                 firmware=str(snap.get("firmware") or ""),
                 product_name=str(snap.get("model") or "Anycubic Printer"),
             )
-            if self._session:
-                self._dispatch_orca_message(target_id, self._session.to_orca_push_status())
+            self._dispatch_orca_message(target_id, session.to_orca_push_status())
             self._notify_pages({"type": "telemetry", "data": snap})
 
         session = AnycubicLanSession(ip, on_connect_cb=_on_conn, on_telemetry_cb=_on_telem)
         with self._lock:
             self._session = session
+            self._lan_dev_id = dev_id
         session.start()
         return 0
 
@@ -1255,17 +1347,12 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             return False, f"Unknown command: {cmd}"
         return (True, "") if ok else (False, "The command could not be sent to the printer.")
 
-    def _is_active_cloud_printer(self, dev_id: str) -> bool:
-        """Never let a command meant for another printer of the account reach the active one."""
-        csess = self.get_cloud_session()
-        did = str(dev_id or "")
-        return csess is not None and (not did.isdigit() or int(did) == csess.printer_id)
-
     def _run_native(self, dev_id: str, command: str, params: Optional[Dict[str, Any]] = None) -> int:
         """Run a Device tab command. Cloud requests go to the background so they never block OrcaSlicer's UI."""
-        if self.get_session() is not None:
+        # A command meant for another printer must never reach the active one
+        if self._lan_session_of(dev_id) is not None:
             return 0 if self.run_command(command, params)[0] else -1
-        if command not in CLOUD_COMMANDS or not self._is_active_cloud_printer(dev_id):
+        if command not in CLOUD_COMMANDS or self._cloud_session_of(dev_id) is None:
             return -1
 
         def _run() -> None:
@@ -1286,13 +1373,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
         info_obj = msg.get("info") if isinstance(msg.get("info"), dict) else {}
         if str(info_obj.get("command") or "") == "get_version":
-            snap = self.get_active_telemetry() or {}
-            self._push_version_info(
-                dev_id,
-                firmware=str(snap.get("firmware") or ""),
-                product_name=str(snap.get("model") or "Anycubic Printer"),
-                force=True,
-            )
+            self._push_printer_version(dev_id)
             return 0
 
         sys_obj = msg.get("system") if isinstance(msg.get("system"), dict) else {}
@@ -1305,16 +1386,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
         push_obj = msg.get("pushing") if isinstance(msg.get("pushing"), dict) else {}
         if str(push_obj.get("command") or "") == "pushall":
-            sess = self.get_session()
-            csess = self.get_cloud_session()
-            snap = self.get_active_telemetry() or {}
-            self._push_version_info(dev_id, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
-            if sess is not None:
-                self._dispatch_orca_message(dev_id, sess.to_orca_push_status())
-                sess.query_all()
-            elif csess is not None:
-                self._dispatch_orca_message(dev_id, csess.to_orca_push_status())
-                csess.refresh_async()
+            self._push_printer_state(dev_id)
             return 0
 
         session = self.get_session()
@@ -1327,10 +1399,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         cmd = str(p.get("command") or "")
 
         if cmd == "pushall":
-            snap = session.public_telemetry()
-            self._push_version_info(dev_id, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
-            self._dispatch_orca_message(dev_id, session.to_orca_push_status())
-            session.query_all()
+            self._push_printer_state(dev_id)
             return 0
         return self._dispatch_print_command(dev_id, cmd, p)
 
@@ -1338,7 +1407,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         """Translate the Bambu-style commands that work the same over LAN and Cloud."""
         try:
             if cmd in ("pause", "resume", "stop"):
-                if self.get_session() is None and not self._is_active_cloud_printer(dev_id):
+                if self._lan_session_of(dev_id) is None and self._cloud_session_of(dev_id) is None:
                     return -1
                 return 0 if self.run_command(cmd)[0] else -1
             if cmd == "print_speed":
@@ -1369,13 +1438,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             msg = json.loads(json_str)
             info_obj = msg.get("info") if isinstance(msg.get("info"), dict) else {}
             if str(info_obj.get("command") or "") == "get_version":
-                snap = self.get_active_telemetry() or {}
-                self._push_version_info(
-                    dev_id,
-                    firmware=str(snap.get("firmware") or ""),
-                    product_name=str(snap.get("model") or "Anycubic Printer"),
-                    force=True,
-                )
+                self._push_printer_version(dev_id)
                 return 0
             sys_obj = msg.get("system") if isinstance(msg.get("system"), dict) else {}
             if str(sys_obj.get("command") or "") == "get_access_code":
@@ -1387,12 +1450,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             p = msg.get("print") or msg.get("pushing") or msg.get("system") or {}
             cmd = str(p.get("command") or "")
             if cmd == "pushall":
-                csess = self.get_cloud_session()
-                if csess is not None:
-                    snap = csess.public_telemetry()
-                    self._push_version_info(dev_id, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
-                    self._dispatch_orca_message(dev_id, csess.to_orca_push_status())
-                    csess.refresh_async()
+                self._push_printer_state(dev_id)
                 return 0
             return self._dispatch_print_command(dev_id, cmd, p)
         except Exception:
@@ -1480,14 +1538,10 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         return self._run_native(dev_id, "feed", {"box_id": idx // 4, "slot": idx % 4})
 
     def command_ams_refresh_rfid(self, dev_id: str, ams_id: int, slot_id: int, sequence_id: int, lan_mode: bool) -> int:
-        session = self.get_session()
+        session = self._lan_session_of(dev_id)
         if session is not None:
             return 0 if session.publish("multiColorBox", "getInfo", None, scope="slicer") else -1
-        csess = self.get_cloud_session()
-        if csess is None:
-            return -1
-        csess.refresh_async()
-        return 0
+        return 0 if self._push_printer_state(dev_id) else -1
 
     def command_ams_calibrate(self, dev_id: str, ams_id: int, sequence_id: int, lan_mode: bool) -> int:
         return -7020
@@ -1517,6 +1571,19 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     # --- Upload & Print execution ---
 
+    def _lan_session_for_job(self, dev_id: str, dev_ip: str) -> Optional[AnycubicLanSession]:
+        """The LAN session of the printer chosen for this job; connects to it when another one is active."""
+        session = self.get_session()
+        if _is_lan_host(dev_ip):
+            if session is None or session.ip != dev_ip:
+                self.connect_lan_ip(dev_ip, dev_id=dev_id)
+                session = self.get_session()
+                deadline = time.monotonic() + 8.0
+                while session is not None and not session.public_telemetry().get("connected") and time.monotonic() < deadline:
+                    time.sleep(0.1)
+            return session
+        return self._lan_session_of(dev_id)
+
     def _upload_and_maybe_print(
         self,
         params: Any,
@@ -1531,8 +1598,13 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
         # Route Cloud printers transparently through AnycubicCloudClient
         is_cloud_target = (
-            dev_ip == "cloud.anycubic.com"
-            or (self.get_session() is None and self.get_cloud_client() is not None and (dev_id.isdigit() or self._selected_cloud_printer_id > 0))
+            dev_ip == CLOUD_HOST
+            or (
+                self.get_cloud_client() is not None
+                and not _is_lan_host(dev_ip)
+                and self._lan_session_of(dev_id) is None
+                and (dev_id.isdigit() or (not dev_id and self._selected_cloud_printer_id > 0))
+            )
         )
         if is_cloud_target:
             if project_name == "verify_job":
@@ -1562,19 +1634,14 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                     update_fn(7, -5010, str(exc))
                 return -5010
 
-        session = self.get_session()
-        if session is None and dev_ip:
-            self.connect_lan_ip(dev_ip, dev_id=dev_id)
-            session = self.get_session()
-            time.sleep(0.8)
-
-        if session is None:
-            return -4020
-
         # OrcaSlicer connection check before LAN print
         if project_name == "verify_job":
+            active = self._lan_session_of(dev_id)
+            host = dev_ip if _is_lan_host(dev_ip) else (active.ip if active is not None else "")
             try:
-                probe_printer_info(session.ip, timeout=3.0)
+                if not host:
+                    return -4020
+                probe_printer_info(host, timeout=3.0)
                 return 0
             except Exception:
                 return -4020
@@ -1584,8 +1651,11 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             return -14
         if cancel_fn and cancel_fn():
             return -18
+        session = self._lan_session_for_job(dev_id, dev_ip)
+        if session is None:
+            return -4020
 
-        content = path.read_bytes()
+        content = add_paint_info(path.read_bytes())
         remote_name = sanitize_filename(project_name or path.name)
         if not (remote_name.lower().endswith(".gcode") or remote_name.lower().endswith(".3mf")):
             remote_name += path.suffix or ".gcode.3mf"
@@ -1614,7 +1684,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         if start_after:
             if update_fn:
                 update_fn(3, 100, "Starting print on Anycubic printer...")
-            ams_mapping = build_anycubic_ams_mapping_from_params(params, session)
+            ams_mapping = build_anycubic_ams_mapping_from_params(params, session.public_telemetry().get("filaments"))
             use_ams = bool(getattr(params, "task_use_ams", bool(ams_mapping)))
             pdef = self.get_print_defaults()
             started = session.start_local_print_task(
@@ -1647,7 +1717,9 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         return self._upload_and_maybe_print(params, start_after=True, update_fn=update_fn, cancel_fn=cancel_fn)
 
     def start_sdcard_print(self, params: Any, update_fn: Any, cancel_fn: Any) -> int:
-        session = self.get_session()
+        session = self._lan_session_for_job(
+            str(getattr(params, "dev_id", "") or "").strip(), str(getattr(params, "dev_ip", "") or "").strip()
+        )
         if not session:
             return -4020
         dst_file = str(getattr(params, "dst_file", "") or getattr(params, "filename", "") or "")
@@ -1656,7 +1728,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         ok = session.start_local_print_task(
             filename=dst_file,
             use_ams=bool(getattr(params, "task_use_ams", True)),
-            ams_box_mapping=build_anycubic_ams_mapping_from_params(params, session),
+            ams_box_mapping=build_anycubic_ams_mapping_from_params(params, session.public_telemetry().get("filaments")),
             auto_leveling=bool(getattr(params, "task_bed_leveling", True)),
             vibration_compensation=bool(getattr(params, "task_vibration_cali", False)),
             flow_calibration=bool(getattr(params, "task_flow_cali", False)),
@@ -1677,6 +1749,15 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 update_fn(7, -5010, "Anycubic Cloud token not configured")
             return -5010
 
+        dev_id = str(getattr(params, "dev_id", "") or "").strip()
+        if dev_id and not dev_id.isdigit():
+            # A LAN printer: never fall back to whichever Cloud printer is selected in the Workbench
+            if _is_lan_host(str(getattr(params, "dev_ip", "") or "").strip()):
+                return self.start_local_print(params, update_fn, cancel_fn)
+            if update_fn:
+                update_fn(7, -5010, "This printer is not an Anycubic Cloud printer")
+            return -5010
+
         path = Path(str(getattr(params, "filename", "") or ""))
         if not path.is_file():
             return -14
@@ -1684,8 +1765,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             project_name = str(getattr(params, "project_name", "") or "")
             plate_idx = int(getattr(params, "plate_index", 0) or 0)
             remote_name, gcode_bytes = extract_printable_gcode(path, project_name=project_name, plate_index=plate_idx)
-            dev_id = str(getattr(params, "dev_id", "") or "0")
-            printer_id = int(dev_id) if dev_id.isdigit() and int(dev_id) > 0 else self._selected_cloud_printer_id
+            printer_id = int(dev_id or 0) or self._selected_cloud_printer_id
             if printer_id <= 0:
                 if update_fn:
                     update_fn(7, -5010, "No Anycubic Cloud printer selected")
@@ -1710,7 +1790,14 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 if update_fn:
                     update_fn(7, -5010, "Cloud upload did not return a file_id")
                 return -5010
-            ams_mapping = build_anycubic_ams_mapping_from_params(params, self.get_session() or self.get_cloud_session())
+            csess = self._cloud_session_of(str(printer_id))
+            filaments = csess.public_telemetry().get("filaments") if csess is not None else None
+            if not filaments:
+                try:
+                    filaments = self._fetch_cloud_snapshot(client, printer_id).get("filaments")
+                except (AnycubicCloudError, OSError) as exc:
+                    cloud_log(f"Cloud filaments of printer #{printer_id} unavailable: {exc}")
+            ams_mapping = build_anycubic_ams_mapping_from_params(params, filaments)
             pdef = self.get_print_defaults()
             task_settings = {
                 "auto_leveling": bool(getattr(params, "task_bed_leveling", True)),
