@@ -626,7 +626,7 @@ class AnycubicLanSession:
             else:
                 gcode_state = "IDLE"
 
-            from .cloud import filament_type_to_tray_info_idx
+            from .cloud import orca_filament
 
             ams_units = []
             tray_exist_mask = 0
@@ -645,8 +645,8 @@ class AnycubicLanSession:
                     bed_t = "75" if "PETG" in mat.upper() else ("100" if ("ABS" in mat.upper() or "ASA" in mat.upper()) else "60")
                     trays.append({
                         "id": str(slot_idx),
-                        "tray_info_idx": filament_type_to_tray_info_idx(mat) if (avail and mat and mat != "?") else "",
-                        "tray_type": mat if (avail and mat != "?") else "",
+                        "tray_info_idx": orca_filament(mat)[1] if (avail and mat and mat != "?") else "",
+                        "tray_type": orca_filament(mat)[0] if (avail and mat != "?") else "",
                         "tray_color": hex_rgba,
                         "cols": [hex_rgba],
                         "ctype": 0,
@@ -724,8 +724,8 @@ class AnycubicLanSession:
                 ext_mat = str(ext.get("type") or "PLA").strip() or "PLA"
                 print_obj["vt_tray"] = {
                     "id": "254",
-                    "tray_info_idx": filament_type_to_tray_info_idx(ext_mat),
-                    "tray_type": ext_mat,
+                    "tray_info_idx": orca_filament(ext_mat)[1],
+                    "tray_type": orca_filament(ext_mat)[0],
                     "tray_color": ext_col,
                     "cols": [ext_col],
                     "ctype": 0,

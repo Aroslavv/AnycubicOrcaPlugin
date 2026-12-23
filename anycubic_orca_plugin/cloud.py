@@ -25,6 +25,7 @@ import json
 import os
 import random
 import string
+import re
 import subprocess
 import sys
 import threading
@@ -1427,37 +1428,48 @@ def _extract_firmware_version(info: Dict[str, Any], base: Dict[str, Any]) -> str
     return ""
 
 
-_GENERIC_TRAY_INFO_IDX = {
-    "PLA": "GFL99",
-    "PLA+": "GFL99",
-    "PLA SILK": "GFL96",
-    "PLA HIGH SPEED": "GFL95",
-    "PLA-CF": "GFL98",
-    "PETG": "GFG99",
-    "PETG HF": "GFG96",
-    "PETG-CF": "GFG98",
-    "ABS": "GFB99",
-    "ASA": "GFB98",
-    "TPU": "GFU99",
-    "PA": "GFN99",
-    "PA-CF": "GFN98",
-    "PC": "GFC99",
-    "PVA": "GFS99",
-    "HIPS": "GFS98",
-    "PP": "GFP97",
-    "PCTG": "GFG97",
+# Material name of a slot -> (filament_type, filament_id) of the matching OrcaSlicer preset
+_ORCA_FILAMENTS = {
+    "PLA": ("PLA", "OFDSrzZ8"),
+    "PLA HIGH SPEED": ("PLA", "OFmpMwxS"),
+    "PLA HS": ("PLA", "OFmpMwxS"),
+    "PLA MATTE": ("PLA", "OFmY0l6t"),
+    "PLA SILK": ("PLA", "OFesA6rF"),
+    "PLA CF": ("PLA-CF", "OFWbdGsC"),
+    "PETG": ("PETG", "OFYPdQJh"),
+    "PETG HF": ("PETG", "OF7lOgYF"),
+    "PETG CF": ("PETG-CF", "OFoYSJKi"),
+    "PCTG": ("PCTG", "OFu1evlr"),
+    "PET CF": ("PET-CF", "OFRhCTUg"),
+    "ABS": ("ABS", "OFY9muEs"),
+    "ASA": ("ASA", "OFLPAxz3"),
+    "TPU": ("TPU", "OFgbpcy9"),
+    "PEBA": ("PEBA", "OFjLAYgO"),
+    "PA": ("PA", "OFg8ndtj"),
+    "PA CF": ("PA-CF", "OFQLcbps"),
+    "PA6 CF": ("PA6-CF", "OFQe7sAx"),
+    "PAHT CF": ("PAHT-CF", "OFaEuvNF"),
+    "PC": ("PC", "OFLakOUI"),
+    "PC CF": ("PC-CF", "OFeIyhUx"),
+    "PC GF": ("PC-GF", "OFxJRuVF"),
+    "PVA": ("PVA", "OFDvXujf"),
+    "HIPS": ("HIPS", "OFsFon5l"),
+    "PP": ("PP", "OF1UNk9P"),
 }
 
 
-def filament_type_to_tray_info_idx(mat: str) -> str:
-    """Map an Anycubic filament material name to a standard OrcaSlicer/Bambu Generic tray_info_idx."""
-    u = str(mat or "").strip().upper()
-    if u in _GENERIC_TRAY_INFO_IDX:
-        return _GENERIC_TRAY_INFO_IDX[u]
-    for key, idx in _GENERIC_TRAY_INFO_IDX.items():
-        if key in u:
-            return idx
-    return "GFL99"
+def orca_filament(mat: str) -> Tuple[str, str]:
+    """Return the (filament_type, filament_id) OrcaSlicer knows for an Anycubic material name.
+
+    OrcaSlicer only offers a slot to a filament when the types are identical, and its presets have the
+    plain type: a roll reported as "PLA High Speed" must be sent as "PLA" to be matched.
+    """
+    name = str(mat or "").strip()
+    norm = " ".join(re.sub(r"[-_]", " ", name.upper()).split())
+    known = [k for k in _ORCA_FILAMENTS if re.match(re.escape(k) + r"(?![A-Z0-9])", norm)]
+    if known:
+        return _ORCA_FILAMENTS[max(known, key=len)]
+    return name, _ORCA_FILAMENTS["PLA"][1]
 
 
 _LOGGED_DETAIL_SCHEMA_PIDS: set[int] = set()
@@ -1760,13 +1772,13 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
     for f in snap.get("filaments") or []:
         col_hex = str(f.get("color") or "#afafaf").lstrip("#")[:6].upper() + "FF"
         mat_type = str(f.get("type") or "PLA").strip() or "PLA"
-        info_idx = filament_type_to_tray_info_idx(mat_type)
+        orca_type, info_idx = orca_filament(mat_type)
         bed_t = "75" if "PETG" in mat_type.upper() else ("100" if ("ABS" in mat_type.upper() or "ASA" in mat_type.upper()) else "60")
         if f.get("source") == "external":
             ext_tray = {
                 "id": "254",
                 "tray_info_idx": info_idx,
-                "tray_type": mat_type,
+                "tray_type": orca_type,
                 "tray_color": col_hex,
                 "cols": [col_hex],
                 "ctype": 0,
@@ -1786,7 +1798,7 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
         by_box.setdefault(bid, []).append({
             "id": str(slot),
             "tray_info_idx": info_idx if mat_type not in ("", "?") else "",
-            "tray_type": mat_type if mat_type not in ("", "?") else "",
+            "tray_type": orca_type if mat_type not in ("", "?") else "",
             "tray_color": col_hex,
             "cols": [col_hex],
             "ctype": 0,

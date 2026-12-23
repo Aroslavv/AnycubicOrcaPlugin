@@ -16,7 +16,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.13-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.14-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -130,7 +130,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.0.13", meta)
+            self.assertIn("Version: 2.0.14", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -788,7 +788,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
 
                 deadline = time.time() + 3.0
                 while time.time() < deadline:
-                    if any(ev.get("type") == "oauth_status" and ev.get("success") for ev in events):
+                    if any(ev.get("type") == "cloud_printers" for ev in events):  # the last step of the sign-in
                         break
                     time.sleep(0.02)
 
@@ -868,11 +868,11 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
         self.assertEqual(push["ams"]["tray_exist_bits"], "3")
         self.assertEqual(push["ams"]["tray_read_done_bits"], "3")
         self.assertEqual(len(push["ams"]["ams"][0]["tray"]), 2)
-        self.assertEqual(push["ams"]["ams"][0]["tray"][0]["tray_info_idx"], "GFL99")
-        self.assertEqual(push["ams"]["ams"][0]["tray"][1]["tray_info_idx"], "GFG99")
+        self.assertEqual(push["ams"]["ams"][0]["tray"][0]["tray_info_idx"], "OFDSrzZ8")
+        self.assertEqual(push["ams"]["ams"][0]["tray"][1]["tray_info_idx"], "OFYPdQJh")
         self.assertEqual(push["ams"]["ams"][0]["tray"][0]["cols"], ["FF0000FF"])
         self.assertIn("vt_tray", push)
-        self.assertEqual(push["vt_tray"]["tray_info_idx"], "GFL99")
+        self.assertEqual(push["vt_tray"]["tray_info_idx"], "OFDSrzZ8")
 
         # Verify Agent announces Cloud printer via SSDP callback, pushes get_version, and passes verify_job
         agent = AnycubicPrinterAgent()
@@ -1296,6 +1296,43 @@ class TestCloudControl(unittest.TestCase):
         with mock.patch.object(session, "publish", return_value=True) as pub:
             session.start_local_print_task("a.gcode", source="udisk")
         self.assertEqual(pub.call_args.args[2]["filetype"], 2)
+
+    def test_slot_materials_match_orca_presets(self):
+        from anycubic_orca_plugin.cloud import cloud_telemetry_to_orca_push_status, orca_filament
+
+        # Every Anycubic preset of the bundled profiles must match a roll named after it
+        folder = ROOT / "profiles" / "Anycubic" / "filament"
+        presets = {}
+        for path in folder.glob("*.json"):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            presets[data["name"]] = data
+
+        def preset_type(name):
+            while name in presets:
+                if presets[name].get("filament_type"):
+                    return presets[name]["filament_type"][0]
+                name = presets[name].get("inherits", "")
+            return ""
+
+        checked = set()
+        for name in presets:
+            material = name.split(" @")[0].replace("Anycubic ", "")
+            if name.startswith("Anycubic ") and preset_type(name):
+                self.assertEqual(orca_filament(material)[0], preset_type(name), name)
+                checked.add(material)
+        self.assertGreaterEqual(checked, {"PLA", "PLA+", "PLA High Speed", "PLA SE", "PLA Silk", "PLA-CF", "PETG", "TPU 95A"})
+        self.assertEqual(orca_filament("PLAX")[0], "PLAX")  # unknown names stay as they are
+
+        slots = [{"box_id": 0, "box_slot": i, "type": t, "color": "#ffffff"} for i, t in enumerate(("PLA High Speed", "PETG", "?"))]
+        push = cloud_telemetry_to_orca_push_status({"filaments": slots + [{"source": "external", "type": "PLA+"}]})["print"]
+        self.assertEqual([t["tray_type"] for t in push["ams"]["ams"][0]["tray"]], ["PLA", "PETG", ""])
+        self.assertEqual(push["vt_tray"]["tray_type"], "PLA")
+
+        lan = AnycubicLanSession("10.0.0.9")
+        lan.apply_mqtt_report("multiColorBox", {"action": "getInfo", "data": {"multi_color_box": [
+            {"id": 0, "slots": [{"index": 0, "type": "PLA SE", "color": [1, 2, 3], "status": 5}]}]}})
+        tray = lan.to_orca_push_status()["print"]["ams"]["ams"][0]["tray"][0]
+        self.assertEqual((tray["tray_type"], tray["tray_info_idx"]), ("PLA", "OFDSrzZ8"))
 
     @staticmethod
     def _two_printers():
