@@ -9,6 +9,7 @@
       - installs the Anycubic printer profiles to %APPDATA%\OrcaSlicer\system\
       - enables 'use_printer_agents' in OrcaSlicer.conf
     Before the first change a backup is made (registry, profiles, settings).
+    An update keeps the plugin settings and the Anycubic Cloud sign-in.
     Later installs do NOT overwrite that backup, so it always holds the state
     from before the first install.
 
@@ -16,6 +17,8 @@
 
 .PARAMETER Uninstall
     Removes the plugin and restores the previous settings.
+.PARAMETER ResetSettings
+    Installs with empty plugin settings (you have to sign in to Anycubic Cloud again).
 .PARAMETER SkipProfiles
     Does not install / restore the printer profiles.
 .PARAMETER SkipUriHandler
@@ -30,6 +33,7 @@
 #>
 param(
     [switch]$Uninstall,
+    [switch]$ResetSettings,
     [switch]$SkipProfiles,
     [switch]$SkipUriHandler,
     [switch]$Force,
@@ -39,8 +43,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$PluginVersion = "2.0.12"
+$PluginVersion = "2.0.13"
 $PluginPrefix  = "anycubic_orca_plugin-"
+# For releases that change the meaning or format of a saved setting: set this to that release (e.g. "2.1.0")
+# and leave it there. Settings saved by older versions are then reset. New settings alone do not need it.
+$ResetSettingsOlderThan = ""
 $WheelName     = "$PluginPrefix$PluginVersion-py3-none-any.whl"
 
 $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -313,6 +320,54 @@ function Remove-PluginConfigEntries {
     Write-Ok "Removed saved plugin configuration (including the Anycubic Cloud session)"
 }
 
+function ConvertTo-PluginVersion([string]$Text) {
+    $v = [version]"0.0"
+    if ([version]::TryParse($Text, [ref]$v)) { return $v }
+    return [version]"0.0"
+}
+
+function Move-PluginConfigEntries([string[]]$InstalledKeys) {
+    # OrcaSlicer stores plugin settings under a key that contains the plugin version, so an update would
+    # start with empty settings (signed out of Anycubic Cloud). Move them from the version being replaced.
+    if (-not (Test-Path -LiteralPath $PluginCfg)) { return }
+    $newKey = [System.IO.Path]::GetFileNameWithoutExtension($WheelName)
+    try {
+        $doc = Get-Content -LiteralPath $PluginCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $doc -or -not $doc.config) { return }
+        $all  = @($doc.config)
+        $ours = @($all | Where-Object { "$($_.plugin_key)" -like "$PluginPrefix*" })
+        if (-not $ours) { return }
+
+        $keys   = @($ours | ForEach-Object { "$($_.plugin_key)" } | Select-Object -Unique)
+        $oldKey = $keys | Where-Object { $InstalledKeys -contains $_ } | Select-Object -First 1
+        if (-not $oldKey) {
+            $oldKey = $keys | Sort-Object -Descending -Property {
+                ConvertTo-PluginVersion ("$_".Substring($PluginPrefix.Length) -split "-")[0]
+            } | Select-Object -First 1
+        }
+        $moved = @($ours | Where-Object { "$($_.plugin_key)" -eq $oldKey })
+        if ($ResetSettingsOlderThan) {
+            $limit = ConvertTo-PluginVersion $ResetSettingsOlderThan
+            if (@($moved | Where-Object { (ConvertTo-PluginVersion "$($_.plugin_version)") -lt $limit })) {
+                Remove-PluginConfigEntries
+                Write-Info "This version needs new settings - sign in to Anycubic Cloud again"
+                return
+            }
+        }
+        if ($oldKey -eq $newKey) { return }
+
+        # plugin_version stays: it says which version saved these settings (see $ResetSettingsOlderThan)
+        foreach ($e in $moved) { $e.plugin_key = $newKey }
+        # Entries of even older versions are dropped: nothing reads them and they hold old sign-in tokens
+        $doc.config = @(@($all | Where-Object { -not ("$($_.plugin_key)" -like "$PluginPrefix*") }) + $moved)
+        $out = ConvertTo-Json -InputObject $doc -Depth 50
+        [System.IO.File]::WriteAllText($PluginCfg, $out, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Ok "Kept plugin settings (including the Anycubic Cloud sign-in)"
+    } catch {
+        Write-Info "Could not carry over the plugin settings - sign in to Anycubic Cloud again"
+    }
+}
+
 function Assert-OrcaNotRunning {
     if ($Force) { return }
     $running = Get-Process -Name "orca-slicer", "OrcaSlicer" -ErrorAction SilentlyContinue
@@ -360,7 +415,9 @@ function Invoke-Install {
         fs_read = @(); fs_readwrite = @(); network_http = @(); network_socket = @()
         process = @(); threading = $false; events = @(); full_access = $false
     }
+    $installedKeys = @()
     foreach ($d in Get-InstalledPluginDirs) {
+        $installedKeys += [System.IO.Path]::GetFileNameWithoutExtension($d.Name)
         $st = Join-Path $d.FullName ".install_state.json"
         if (Test-Path -LiteralPath $st) {
             try {
@@ -388,6 +445,7 @@ function Invoke-Install {
     } | ConvertTo-Json -Depth 6
     [System.IO.File]::WriteAllText((Join-Path $PluginDir ".install_state.json"), $installState, (New-Object System.Text.UTF8Encoding($false)))
     Write-Ok "Installed plugin to: $PluginDir"
+    if ($ResetSettings) { Remove-PluginConfigEntries } else { Move-PluginConfigEntries $installedKeys }
 
     Copy-Item -Force -LiteralPath $BridgeSrc -Destination $BridgeDst
     if ($ManageRegistry) {

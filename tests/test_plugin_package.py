@@ -16,7 +16,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.12-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.13-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -130,7 +130,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.0.12", meta)
+            self.assertIn("Version: 2.0.13", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -373,6 +373,92 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
             self.assertFalse((fake_orca / "system" / "Anycubic" / "machine").exists())
             self.assertEqual(conf.read_text(encoding="utf-8"), orig_conf)
             self.assertFalse((fake_orca / "anycubic_plugin_backup").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
+    def test_installer_can_reset_settings(self):
+        def saved(version):
+            return {"plugin_key": f"anycubic_orca_plugin-{version}-py3-none-any", "plugin_version": version,
+                    "capability": "Agent", "cap_config": {"cloud_token": "t"}}
+
+        other = {"plugin_key": "some_other_plugin-1.0", "cap_config": {}}
+        current = WHEEL_PATH.name.split("-")[1]
+        with tempfile.TemporaryDirectory() as td:
+            pkg = pathlib.Path(td) / "pkg"
+            (pkg / "dist").mkdir(parents=True)
+            for rel in (f"dist/{WHEEL_PATH.name}", "anycubic_oauth_bridge.vbs"):
+                (pkg / rel).write_bytes((ROOT / rel).read_bytes())
+            script = (ROOT / "Install-AnycubicPlugin.ps1").read_text(encoding="utf-8")
+            line = '$ResetSettingsOlderThan = ""'
+            self.assertEqual(script.count(line), 1)
+            cases = [  # (limit set in the release, extra arguments, version that saved the settings, settings kept)
+                ("2.0.10", [], "2.0.9", False),
+                ("2.0.10", [], "2.0.10", True),
+                ("2.0.10", [], "2.0.11", True),
+                ("", ["-ResetSettings"], "2.0.11", False),
+                ("", ["-ResetSettings"], current, False),
+            ]
+            for i, (limit, extra, version, kept) in enumerate(cases):
+                with self.subTest(limit=limit, extra=extra, version=version):
+                    ps1 = pkg / "install.ps1"
+                    ps1.write_text(script.replace(line, f'$ResetSettingsOlderThan = "{limit}"'), encoding="utf-8")
+                    cfg = pathlib.Path(td) / f"orca{i}" / "orca_plugins" / "config.json"
+                    cfg.parent.mkdir(parents=True)
+                    cfg.write_text(json.dumps({"config": [saved(version), other]}), encoding="utf-8")
+                    res = subprocess.run(
+                        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), "-Force",
+                         "-SkipProfiles", "-OrcaDataDir", str(cfg.parent.parent), *extra],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    after = json.loads(cfg.read_text(encoding="utf-8"))["config"]
+                    self.assertIn(other, after)
+                    self.assertEqual(len(after), 2 if kept else 1)
+
+    def test_settings_of_another_version_are_safe_to_load(self):
+        for saved, signed_in in (
+            ({"cloud_token": "t"}, True),  # options added later are missing
+            ({"cloud_token": "t", "removed_option": [1], "cloud_printer_id": "x", "cloud_region": None}, True),
+            ([1], False),
+            (None, False),
+        ):
+            agent = AnycubicPrinterAgent()
+            with self.subTest(saved=saved), mock.patch.object(agent, "get_config", return_value=json.dumps(saved)):
+                agent._load_cloud_from_config()
+                self.assertEqual(agent.get_cloud_state()["configured"], signed_in)
+                self.assertEqual(agent.get_cloud_state()["region"], "en")
+                self.assertEqual(agent.get_print_defaults(), {"vibration_compensation": False, "ai_detect": False})
+
+    @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
+    def test_update_keeps_cloud_sign_in(self):
+        new_key = WHEEL_PATH.name[: -len(".whl")]
+
+        def entry(version, token, prefix="anycubic_orca_plugin-"):
+            return {"plugin_key": f"{prefix}{version}-py3-none-any", "plugin_version": version, "capability": "Agent",
+                    "capability_type": "printer-connection", "cap_config": {"cloud_token": token, "name": "Ż <S1> & 'x'", "list": []}}
+
+        other = entry("1.0", "other", prefix="some_other_plugin-")
+        cases = [  # (installed version, stored entries, token expected afterwards)
+            ("2.0.9", [entry("2.0.10", "newer"), other, entry("2.0.9", "installed")], "installed"),
+            (None, [entry("2.0.8", "old"), entry("2.0.10", "newest"), other, entry("2.0.9", "mid")], "newest"),
+            (new_key.split("-")[1], [entry(new_key.split("-")[1], "same"), other], "same"),
+        ]
+        for installed, entries, expected in cases:
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as td:
+                root = pathlib.Path(td) / "OrcaSlicer"
+                plugins = root / "orca_plugins"
+                plugins.mkdir(parents=True)
+                if installed:
+                    (plugins / f"anycubic_orca_plugin-{installed}-py3-none-any.whl").mkdir()
+                cfg = plugins / "config.json"
+                cfg.write_text(json.dumps({"config": entries}, ensure_ascii=False), encoding="utf-8")
+                res = self._run_installer("-OrcaDataDir", str(root), "-SkipProfiles")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                after = json.loads(cfg.read_text(encoding="utf-8"))["config"]
+                source = next(e for e in entries if e["cap_config"]["cloud_token"] == expected)
+                want = {**source, "plugin_key": new_key}
+                self.assertEqual(len(after), 2)
+                self.assertIn(other, after)
+                self.assertIn(want, after)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows registry")
     def test_installer_registry_backup_restore_is_idempotent(self):

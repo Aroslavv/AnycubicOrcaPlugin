@@ -1,4 +1,4 @@
-Anycubic OrcaSlicer Plugin 2.0.12 - installation guide (Windows)
+Anycubic OrcaSlicer Plugin 2.0.13 - installation guide (Windows)
 ===============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (with Python plugin support).
@@ -22,6 +22,8 @@ What the installer does:
 - installs the Anycubic printer profiles and enables printer agents in OrcaSlicer
 - on the FIRST install it backs up the previous settings (registry, profiles,
   OrcaSlicer.conf). Reinstalling or updating never overwrites that backup.
+- when updating it keeps the plugin settings and the Anycubic Cloud sign-in
+  (to start with empty settings run: Install-AnycubicPlugin.bat -ResetSettings)
 
 If AnycubicSlicer Next is installed it keeps working: acnext:// links that are
 not meant for OrcaSlicer are passed on to it.

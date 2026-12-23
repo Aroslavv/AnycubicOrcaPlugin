@@ -31,9 +31,9 @@ On the first run the installer makes a backup:
 | `system\Anycubic.json` + `system\Anycubic\` | `%APPDATA%\OrcaSlicer\anycubic_plugin_backup\` |
 | `use_printer_agents`, `last_print_action` in `OrcaSlicer.conf` | `%APPDATA%\OrcaSlicer\anycubic_plugin_backup\conf_*.prev` |
 
-Reinstalling (including updates) never overwrites an existing backup. Uninstalling restores the backup, deletes it, and removes the plugin's entries from `orca_plugins\config.json` (including the Cloud session). A registry key changed in the meantime by another program is left untouched.
+Reinstalling (including updates) never overwrites an existing backup and keeps the plugin settings, including the Cloud sign-in. Uninstalling restores the backup, deletes it, and removes the plugin's entries from `orca_plugins\config.json` (including the Cloud session). A registry key changed in the meantime by another program is left untouched.
 
-`Install-AnycubicPlugin.ps1` options: `-Uninstall`, `-SkipProfiles`, `-SkipUriHandler`, `-Force` (skip the "OrcaSlicer is running" check), `-OrcaDataDir <folder>`.
+`Install-AnycubicPlugin.ps1` options: `-Uninstall`, `-ResetSettings` (install with empty plugin settings; also works with the `.bat`), `-SkipProfiles`, `-SkipUriHandler`, `-Force` (skip the "OrcaSlicer is running" check), `-OrcaDataDir <folder>`.
 
 The `.whl` alone can also be installed from OrcaSlicer's plugin manager, but then Cloud sign-in does not work (the `acnext://` handler is not registered).
 

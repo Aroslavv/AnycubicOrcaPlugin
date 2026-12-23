@@ -388,7 +388,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.0.12"
+    AGENT_VERSION = "2.0.13"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -468,11 +468,16 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             "default_ai_detect": False,
         }
 
-    def _load_cloud_from_config(self) -> None:
+    def _read_config(self) -> Dict[str, Any]:
+        """Saved settings. They may come from another plugin version, so any key can be missing or unknown."""
         try:
             cfg = json.loads(self.get_config() or "{}")
         except Exception:
-            cfg = {}
+            return {}
+        return cfg if isinstance(cfg, dict) else {}
+
+    def _load_cloud_from_config(self) -> None:
+        cfg = self._read_config()
         token = str(cfg.get("cloud_token") or "").strip()
         region = str(cfg.get("cloud_region") or "en").strip()
         try:
@@ -495,10 +500,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         token = (token or "").strip()
         region = "cn" if str(region).strip().lower() == "cn" else "en"
         uname = str(user_name or "").strip()
-        try:
-            cfg = json.loads(self.get_config() or "{}")
-        except Exception:
-            cfg = {}
+        cfg = self._read_config()
         cfg["cloud_token"] = token
         cfg["cloud_region"] = region
         cfg["cloud_user_name"] = uname if token else ""
@@ -636,10 +638,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
     def select_cloud_printer(self, printer_id: int, printer_name: str = "") -> Dict[str, Any]:
         pid = int(printer_id or 0)
         pname = str(printer_name or "").strip()
-        try:
-            cfg = json.loads(self.get_config() or "{}")
-        except Exception:
-            cfg = {}
+        cfg = self._read_config()
         cfg["cloud_printer_id"] = pid
         cfg["cloud_printer_name"] = pname
         self.save_config(json.dumps(cfg))
@@ -808,10 +807,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     def set_custom_camera_url(self, url: str) -> str:
         clean = str(url or "").strip()
-        try:
-            cfg = json.loads(self.get_config() or "{}")
-        except Exception:
-            cfg = {}
+        cfg = self._read_config()
         cfg["custom_camera_url"] = clean
         self.save_config(json.dumps(cfg))
         with self._lock:
@@ -828,10 +824,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
     def set_print_defaults(self, vibration_compensation: bool = False, ai_detect: bool = False) -> Dict[str, bool]:
         vib = bool(vibration_compensation)
         ai = bool(ai_detect)
-        try:
-            cfg = json.loads(self.get_config() or "{}")
-        except Exception:
-            cfg = {}
+        cfg = self._read_config()
         cfg["default_vibration_comp"] = vib
         cfg["default_ai_detect"] = ai
         self.save_config(json.dumps(cfg))
@@ -1203,7 +1196,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             return -1
 
         try:
-            cfg = json.loads(self.get_config() or "{}")
+            cfg = self._read_config()
             cfg["last_printer_ip"] = ip
             self.save_config(json.dumps(cfg))
         except Exception:
