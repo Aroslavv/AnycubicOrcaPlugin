@@ -273,6 +273,7 @@ class AnycubicLanSession:
             "external_spool": None,
             "filaments": [],
             "drying_status": [],
+            "ace_boxes": [],
             "files": {"local": [], "udisk": [], "video": []},
             "skipped_objects": [],
             "last_error": "",
@@ -370,8 +371,10 @@ class AnycubicLanSession:
     def _on_mqtt_disconnect(self, client: Any, userdata: Any, *args: Any) -> None:
         with self._lock:
             self.telemetry["connected"] = False
-        if self.on_connect_cb and not self._stop_event.is_set():
-            self.on_connect_cb(False, self.device_id, "disconnected")
+        if not self._stop_event.is_set():
+            if self.on_connect_cb:
+                self.on_connect_cb(False, self.device_id, "disconnected")
+            self._emit_telemetry()
 
     def publish(self, topic_type: str, action: str, data: Any = None, scope: str = "slicer") -> bool:
         with self._lock:
@@ -443,8 +446,11 @@ class AnycubicLanSession:
                         self.telemetry["job_name"] = str(proj["filename"])
                     self.telemetry["curr_layer"] = _as_int(proj.get("curr_layer"), self.telemetry["curr_layer"])
                     self.telemetry["total_layers"] = _as_int(proj.get("total_layers"), self.telemetry["total_layers"])
-                    self.telemetry["remain_time"] = _as_int(proj.get("remain_time"), self.telemetry["remain_time"])
-                    self.telemetry["print_time"] = _as_int(proj.get("print_time"), self.telemetry["print_time"])
+                    # The printer counts both in minutes; telemetry uses seconds
+                    if proj.get("remain_time") is not None:
+                        self.telemetry["remain_time"] = 60 * _as_int(proj["remain_time"], 0)
+                    if proj.get("print_time") is not None:
+                        self.telemetry["print_time"] = 60 * _as_int(proj["print_time"], 0)
                     self.telemetry["speed_mode"] = _as_int(proj.get("print_speed_mode"), self.telemetry["speed_mode"])
                 urls = data.get("urls") or {}
                 if isinstance(urls, dict):
@@ -454,7 +460,9 @@ class AnycubicLanSession:
                         self.telemetry["upload_url"] = str(urls["fileUploadurl"])
 
             elif topic_type == "status" and state_str:
-                self.telemetry["state"] = state_str
+                # "busy" is coarser than the job state from info/report and must not hide e.g. "paused"
+                if state_str != "busy" or str(self.telemetry["state"]).lower() in ("", "idle", "free", "finished", "complete", "completed", "stoped", "stopped", "failed"):
+                    self.telemetry["state"] = state_str
 
             elif topic_type == "fan" and isinstance(data, dict):
                 self.telemetry["fan"] = _as_int(data.get("fan_speed_pct", data.get("speed")), self.telemetry["fan"])
@@ -463,6 +471,7 @@ class AnycubicLanSession:
                 lights = data.get("lights") or []
                 if isinstance(lights, list) and lights:
                     self.telemetry["light"] = _as_int(lights[0].get("status"), self.telemetry["light"])
+                    self.telemetry["light_known"] = True
 
             elif topic_type == "multiColorBox" and isinstance(data, dict):
                 self._apply_multi_color_box(data)
@@ -508,6 +517,9 @@ class AnycubicLanSession:
 
         boxes = []
         drying = []
+        ace_boxes = []
+        from .cloud import ace_box_summary
+
         has_ace = any(_as_int(b.get("id"), -1) >= 0 for b in box_list if isinstance(b, dict))
         has_rack = any(_as_int(b.get("id"), -1) < 0 and len(b.get("slots") or []) > 1 for b in box_list if isinstance(b, dict))
 
@@ -544,6 +556,8 @@ class AnycubicLanSession:
                     "remain": _as_int(s.get("remain"), 100 if available else 0),
                 })
 
+            if source == "ace":
+                ace_boxes.append(ace_box_summary(box_id, reported))
             boxes.append({"id": box_id, "source": source, "loaded_slot": loaded_slot, "slots": norm_slots})
 
             dry_info = reported.get("drying_status") or reported.get("drying_settings")
@@ -559,6 +573,7 @@ class AnycubicLanSession:
 
         self.telemetry["material_boxes"] = boxes
         self.telemetry["drying_status"] = drying
+        self.telemetry["ace_boxes"] = ace_boxes
         self.telemetry["filaments"] = [slot for box in boxes for slot in box["slots"]]
 
     def _apply_external_spool(self, data: Dict[str, Any]) -> None:
@@ -664,7 +679,7 @@ class AnycubicLanSession:
                 "mc_percent": t["progress"],
                 "layer_num": t["curr_layer"],
                 "total_layer_num": t["total_layers"],
-                "mc_remaining_time": max(0, int(t["remain_time"] // 60)) if t["remain_time"] > 300 else t["remain_time"],
+                "mc_remaining_time": max(0, int(t["remain_time"]) // 60),
                 "gcode_state": gcode_state,
                 "subtask_name": t["job_name"],
                 "gcode_file": t["job_name"],
@@ -718,9 +733,16 @@ class AnycubicLanSession:
         }
         return self.publish("tempature", "set", data, scope="web")
 
-    def set_fan(self, pct: int) -> bool:
-        pct = max(0, min(100, int(pct)))
-        return self.publish("fan", "setSpeed", {"fan_speed_pct": pct}, scope="web")
+    def set_fan(self, pct: int, field: str = "fan_speed_pct") -> bool:
+        return self.publish("fan", "setSpeed", {field: max(0, min(100, int(pct)))}, scope="web")
+
+    def set_auto_feed(self, box_id: int, enabled: bool) -> bool:
+        """Continue a print from another ACE slot with the same material when a spool runs out."""
+        return self.publish(
+            "multiColorBox", "setAutoFeed",
+            {"multi_color_box": [{"id": int(box_id), "auto_feed": 1 if enabled else 0}]},
+            scope="web",
+        )
 
     def set_light(self, on: bool) -> bool:
         status = 1 if on else 0
@@ -891,6 +913,7 @@ class AnycubicLanSession:
         vibration_compensation: bool = False,
         flow_calibration: bool = False,
         timelapse: bool = False,
+        source: str = "local",
     ) -> bool:
         start_name = start_filename_for_print(sanitize_filename(filename))
         data = {
@@ -899,7 +922,7 @@ class AnycubicLanSession:
             "url": "",
             "md5": file_md5,
             "filepath": None,
-            "filetype": 1,
+            "filetype": 2 if source == "udisk" else 1,
             "project_type": 1,
             "filesize": int(filesize),
             "ams_settings": {

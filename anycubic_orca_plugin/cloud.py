@@ -366,6 +366,32 @@ def extract_cloud_file_id(file_record: Any) -> Any:
     return None
 
 
+# /work/operation/sendOrder order ids
+ORDER_PAUSE, ORDER_RESUME, ORDER_STOP, ORDER_PRINT_SETTINGS = 2, 3, 4, 6
+ORDER_MOVE_AXIS, ORDER_MOTORS_OFF = 201, 1213
+ORDER_ACE_DRY, ORDER_ACE_FEED, ORDER_ACE_SET_SLOT, ORDER_ACE_AUTO_FEED = 1207, 1208, 1211, 1212
+ORDER_SET_TEMPERATURE, ORDER_SET_FAN, ORDER_SET_LIGHT, ORDER_SET_AI = 1216, 1221, 1233, 1243
+
+# Commands that have a cloud order. Everything else (Z-offset, auto leveling, air purifier, G-code,
+# extrusion, printer storage) exists only on the printer's local MQTT interface.
+CLOUD_COMMANDS = frozenset({
+    "pause", "resume", "stop", "speed", "temp", "preheat", "fan", "light",
+    "home", "jog", "motor_off", "set_dry", "feed", "unfeed", "set_slot",
+    "aux_fan", "box_fan", "auto_feed", "ai_detect",
+})
+
+# Command -> field of the fan order / fan report (same names over LAN and Cloud)
+FAN_FIELDS = {"fan": "fan_speed_pct", "aux_fan": "aux_fan_speed_pct", "box_fan": "box_fan_level"}
+
+# project.print_status values
+_PRINT_STATUS = {
+    1: "printing", 2: "finished", 3: "cancelled", 4: "downloading",
+    5: "checking", 6: "preheating", 7: "slicing", 9: "leveling",
+}
+ACTIVE_JOB_STATES = frozenset({"printing", "paused", "heating", "downloading", "checking", "preheating", "slicing", "leveling"})
+AUTH_EXPIRED_CODE = 10001
+
+
 class AnycubicCloudError(RuntimeError):
     """Raised when an Anycubic Cloud API call fails."""
 
@@ -653,12 +679,7 @@ class AnycubicCloudClient:
             or bool(proj_obj)
         )
         if is_active:
-            proj_id = 0
-            for k in ("id", "project_id", "task_id", "taskid"):
-                v = proj_obj.get(k)
-                if v is not None and str(v).isdigit() and int(v) > 0:
-                    proj_id = int(v)
-                    break
+            proj_id = _project_id(proj_obj)
             if proj_id > 0:
                 try:
                     active_project = self.get_project_info(proj_id)
@@ -892,24 +913,158 @@ class AnycubicCloudClient:
             }
             return self.request("POST", "/work/operation/sendOrder", payload=order_payload)
 
-    def send_printer_tool_command(self, printer_id: int, command_type: str, data: Optional[Dict[str, Any]] = None) -> Any:
-        """Send a control command (pause/resume/stop/light/temp) via /v2/printer/tool."""
-        payload = {
-            "printer_id": int(printer_id),
-            "type": command_type,
-            "data": data or {},
-        }
-        return self.request("POST", "/v2/printer/tool", payload=payload)
+    # --- Remote control (POST /work/operation/sendOrder) ---
+    #
+    # The server answers "Operation successful" even when the envelope is wrong and the printer then
+    # silently ignores the order, so the two shapes below must be kept exactly:
+    #   * printer orders (motion, temperatures, fan): order_id as a STRING and no project_id at all
+    #   * project orders (job control, speed, ACE, light): numeric order_id + project_id
 
-    def send_order(self, printer_id: int, order_id: int, data: Optional[Dict[str, Any]] = None) -> Any:
-        """Send a cloud control order via /work/operation/sendOrder."""
-        payload: Dict[str, Any] = {
-            "printer_id": int(printer_id),
+    def _send_printer_order(self, printer_id: int, order_id: int, data: Optional[Dict[str, Any]]) -> Any:
+        return self.request(
+            "POST",
+            "/work/operation/sendOrder",
+            payload={"order_id": str(int(order_id)), "printer_id": int(printer_id), "data": data},
+        )
+
+    def _send_project_order(
+        self,
+        printer_id: int,
+        order_id: int,
+        project_id: int,
+        data: Optional[Dict[str, Any]],
+        **extra: Any,
+    ) -> Any:
+        payload = {
             "order_id": int(order_id),
+            "printer_id": int(printer_id),
+            "project_id": int(project_id),
+            "data": data,
+            **extra,
         }
-        if data is not None:
-            payload["data"] = data
         return self.request("POST", "/work/operation/sendOrder", payload=payload)
+
+    def get_current_job(self, printer_id: int) -> Dict[str, Any]:
+        """Read the printer's job state right before an order: busy / paused / project_id / model."""
+        info = _as_dict(self.get_printer_info(int(printer_id)))
+        base = _as_dict(info.get("base"))
+        if _first_int([info, base], ("device_status",), 1) != 1:
+            raise AnycubicCloudError("The printer is offline.")
+        proj = _as_dict(info.get("project"))
+        state = _resolve_job_state(info, proj)
+        busy = state in ACTIVE_JOB_STATES
+        project_id = _project_id(proj)
+        if busy and project_id <= 0:
+            raw = self.get_active_projects(int(printer_id), limit=3)
+            rows = raw if isinstance(raw, list) else (_as_dict(raw).get("list") or _as_dict(raw).get("rows") or [])
+            if rows:
+                active = _as_dict(rows[0])
+                project_id = _project_id(active)
+                if _first_int([active], ("pause",), 0) != 0:
+                    state = "paused"
+        return {
+            "busy": busy,
+            "paused": state == "paused",
+            "project_id": project_id,
+            "model": _first_str([info, base], ("model", "machine_name", "name"), ""),
+        }
+
+    def control(self, printer_id: int, command: str, params: Optional[Dict[str, Any]] = None) -> None:
+        """Execute one Workbench / Device tab command over Anycubic Cloud. Raises AnycubicCloudError on refusal."""
+        if command not in CLOUD_COMMANDS:
+            raise AnycubicCloudError("This function is not available over Anycubic Cloud.")
+        p = params or {}
+        pid = int(printer_id)
+        job = self.get_current_job(pid)
+
+        if command in ("pause", "resume", "stop"):
+            if not job["busy"] or job["project_id"] <= 0:
+                raise AnycubicCloudError("No active print job.")
+            order = {"pause": ORDER_PAUSE, "resume": ORDER_RESUME, "stop": ORDER_STOP}[command]
+            self._send_project_order(pid, order, job["project_id"], None, ams_info=None, settings=None)
+        elif command == "speed":
+            if not job["busy"] or job["project_id"] <= 0:
+                raise AnycubicCloudError("Print speed can only be changed during a print.")
+            mode = max(1, min(4, int(p.get("mode", 2))))
+            self._send_project_order(pid, ORDER_PRINT_SETTINGS, job["project_id"], {"settings": {"print_speed_mode": mode}})
+        elif command in ("temp", "preheat"):
+            nozzle = bed = 0
+            if command == "preheat":
+                heat_type = 2
+                nozzle, bed = int(p.get("nozzle", 0)), int(p.get("bed", 0))
+            elif str(p.get("heater", "nozzle")) == "nozzle":
+                heat_type, nozzle = 0, int(p.get("value", 0))
+            else:
+                heat_type, bed = 1, int(p.get("value", 0))
+            self._send_printer_order(pid, ORDER_SET_TEMPERATURE, {
+                "type": heat_type,
+                "target_hotbed_temp": max(0, min(120, bed)),
+                "target_nozzle_temp": max(0, min(320, nozzle)),
+            })
+        elif command in FAN_FIELDS:
+            # One fan per order, as the official slicer sends it
+            self._send_printer_order(pid, ORDER_SET_FAN, {FAN_FIELDS[command]: max(0, min(100, int(p.get("value", 0))))})
+        elif command == "ai_detect":
+            self._send_printer_order(pid, ORDER_SET_AI, {"ai_settings": {
+                "status": 3 if p.get("status", 1) else 0,
+                "type": 2, "count": 60, "sensitivity_level": [1, 1], "notice_type": [0, 1],
+            }})
+        elif command == "auto_feed":
+            self._send_project_order(pid, ORDER_ACE_AUTO_FEED, 0, {"multi_color_box": [{
+                "id": int(p.get("box_id", 0)), "auto_feed": 1 if p.get("status", 1) else 0,
+            }]})
+        elif command == "light":
+            on = bool(p.get("status", 1))
+            # Kobra S1 / S1 Max expose their light as type 2, other models use the camera light (3) as on LAN.
+            data = {"type": 2 if "S1" in job["model"].upper() else 3, "status": 1 if on else 0, "brightness": 100 if on else 0}
+            if job["project_id"] > 0:
+                self._send_project_order(pid, ORDER_SET_LIGHT, job["project_id"], data)
+            else:
+                self._send_printer_order(pid, ORDER_SET_LIGHT, data)
+        elif command in ("home", "jog", "motor_off"):
+            if job["busy"]:
+                raise AnycubicCloudError("Axes cannot be moved during a print.")
+            if command == "motor_off":
+                self._send_printer_order(pid, ORDER_MOTORS_OFF, None)
+            elif command == "home":
+                # There is no cloud "home everything": axis 4 homes X and Y, Z is a separate order that the
+                # printer refuses while the first one is still running.
+                axis = {"X": 1, "Y": 2, "Z": 3, "XY": 4}.get(str(p.get("axis", "XY")).upper())
+                if axis is None:
+                    raise AnycubicCloudError("Home XY first, then Z.")
+                self._send_printer_order(pid, ORDER_MOVE_AXIS, {"axis": axis, "move_type": 2, "distance": 0})
+            else:
+                axis = {"X": 1, "Y": 2, "Z": 3}.get(str(p.get("axis", "")).upper())
+                delta = float(p.get("delta", 0))
+                distance = int(round(abs(delta)))
+                if axis is None or distance <= 0:
+                    raise AnycubicCloudError("Invalid move.")
+                self._send_printer_order(pid, ORDER_MOVE_AXIS, {
+                    "axis": axis, "move_type": 1 if delta > 0 else 0, "distance": distance,
+                })
+        elif command == "set_dry":
+            on = bool(p.get("status", 1))
+            self._send_project_order(pid, ORDER_ACE_DRY, 0, {"multi_color_box": [{
+                "id": int(p.get("box_id", 0)),
+                "drying_status": {
+                    "status": 1 if on else 0,
+                    "target_temp": max(35, min(65, int(p.get("target_temp", 45)))) if on else 40,
+                    "duration": max(30, min(720, int(p.get("duration", 240)))) if on else 0,
+                    "remain_time": None,
+                },
+            }]})
+        else:  # feed / unfeed / set_slot
+            box_id, slot = int(p.get("box_id", 0)), int(p.get("slot", 0))
+            if box_id < 0:
+                raise AnycubicCloudError("The external spool cannot be controlled over Anycubic Cloud.")
+            if job["busy"] and not job["paused"]:
+                raise AnycubicCloudError("ACE slots cannot be changed while printing.")
+            if command == "set_slot":
+                slot_info = {"index": slot, "type": str(p.get("type") or "PLA"), "color": list(p.get("color") or [255, 255, 255])}
+                self._send_project_order(pid, ORDER_ACE_SET_SLOT, 0, {"multi_color_box": [{"id": box_id, "slots": [slot_info]}]})
+            else:
+                feed = {"slot_index": slot, "type": 1} if command == "feed" else {"slot_index": -1, "type": 2}
+                self._send_project_order(pid, ORDER_ACE_FEED, 0, {"multi_color_box": [{"id": box_id, "feed_status": feed}]})
 
     def get_camera_credentials(self, printer_id: int) -> Dict[str, Any]:
         """Request temporary Cloud camera credentials (AWS Kinesis Video Streams WebRTC or Agora/Shengwang) via order_id=1001."""
@@ -1022,6 +1177,45 @@ def _first_str(sources: List[Dict[str, Any]], keys: tuple[str, ...], default: st
             if val is not None and str(val).strip():
                 return str(val).strip()
     return default
+
+
+def ace_box_summary(box_id: int, box: Dict[str, Any]) -> Dict[str, Any]:
+    """Box state the Workbench needs to offer only meaningful buttons. None means "not reported"."""
+    auto_feed = box.get("auto_feed")
+    return {
+        "id": box_id,
+        "auto_feed": None if auto_feed is None else _first_int([box], ("auto_feed",), 0) != 0,
+        "loaded_known": box.get("loaded_slot") is not None,
+    }
+
+
+def _project_id(proj: Dict[str, Any]) -> int:
+    return max(0, _first_int([proj], ("id", "project_id", "task_id", "taskid"), 0))
+
+
+def _resolve_job_state(info: Dict[str, Any], proj: Dict[str, Any], act_proj: Optional[Dict[str, Any]] = None) -> str:
+    """Combine is_printing (1 free, 2 busy), project.print_status and project.pause into one state name."""
+    base = _as_dict(info.get("base"))
+    projects = [proj, act_proj or {}]
+    is_printing = _first_int([info, proj], ("is_printing",), 0)
+    raw = _first_str(projects, ("print_status",), "").lower()
+    if raw.isdigit():
+        state = _PRINT_STATUS.get(int(raw), "")
+    else:
+        state = raw or _first_str([proj, info, base], ("state", "status"), "").lower()
+        state = {
+            "running": "printing", "pause": "paused", "finish": "finished",
+            "done": "finished", "complete": "finished", "completed": "finished",
+        }.get(state, state)
+        if state.isdigit() or state in ("free", "online", "offline", "normal"):
+            state = ""
+    if is_printing == 2 and state not in ACTIVE_JOB_STATES:
+        state = "printing"  # a new job has started, the project record is still the previous one
+    elif is_printing == 1 and state in ACTIVE_JOB_STATES:
+        state = ""
+    if state in ACTIVE_JOB_STATES and _first_int(projects, ("pause",), 0) != 0:
+        state = "paused"
+    return state or "idle"
 
 
 def _norm_color_hex(val: Any, fallback: str = "#afafaf") -> str:
@@ -1221,19 +1415,7 @@ def normalize_cloud_telemetry(
     device_status = _first_int([info, base], ("device_status", "online", "status"), 1)
     online = device_status in (1, True)
 
-    is_printing = _first_int([info, proj], ("is_printing",), 0)
-    raw_state = _first_str([proj, info, base], ("print_status", "state", "status"), "")
-    state_low = raw_state.lower()
-    if state_low in ("printing", "running", "2", "1") and is_printing != 1:
-        state = "printing"
-    elif state_low in ("paused", "pause", "3"):
-        state = "paused"
-    elif state_low in ("finished", "finish", "done", "complete", "4"):
-        state = "finished"
-    elif is_printing == 2:
-        state = "printing"
-    else:
-        state = state_low if state_low and not state_low.isdigit() else "idle"
+    state = _resolve_job_state(info, proj, act_proj)
 
     # ACE Pro / multi_color_box
     raw_mcb = detail.get("multi_color_box")
@@ -1245,11 +1427,13 @@ def normalize_cloud_telemetry(
 
     filaments: List[Dict[str, Any]] = []
     drying_status: List[Dict[str, Any]] = []
+    ace_boxes: List[Dict[str, Any]] = []
     for idx_b, box in enumerate(box_list):
         if not isinstance(box, dict):
             continue
         box_id = _first_int([box], ("id", "box_id"), idx_b)
         loaded_slot = _first_int([box], ("loaded_slot",), -1)
+        ace_boxes.append(ace_box_summary(max(0, box_id), box))
         dry = box.get("drying_status")
         if isinstance(dry, dict):
             drying_status.append({
@@ -1302,10 +1486,11 @@ def normalize_cloud_telemetry(
         default="0.4",
     )
 
-    remain_sec = _first_int([proj, proj_settings, info, param], ("remain_time", "remaining_time", "left_time"), 0)
-    if remain_sec <= 0:
+    # remain_time and print_time are reported in minutes, estimate in seconds; telemetry uses seconds
+    remain_sec = 60 * _first_int([proj, act_proj, proj_settings, info, param], ("remain_time", "remaining_time", "left_time"), 0)
+    if remain_sec <= 0 and state in ACTIVE_JOB_STATES:
         est_sec = _first_int([proj, proj_settings, info], ("estimate", "estimate_seconds", "estimated_time_s", "total_time"), 0)
-        elapsed_sec = _first_int([proj, info], ("print_time", "used_time"), 0)
+        elapsed_sec = 60 * _first_int([proj, info], ("print_time", "used_time"), 0)
         if est_sec > elapsed_sec > 0:
             remain_sec = est_sec - elapsed_sec
 
@@ -1327,10 +1512,11 @@ def normalize_cloud_telemetry(
         tools,
         adv,
     ]
+    # The project keeps the targets of the last job, so they only apply while that job is running
     target_temp_srcs = (
         live_temp_srcs + [act_slice, proj_slice]
-        if state in ("printing", "paused", "heating")
-        else live_temp_srcs
+        if state in ACTIVE_JOB_STATES
+        else [pstatus_param, param, param_settings, temp_dict, pstatus, machine_data, base, info, tools, adv]
     )
 
     def _pick_target_temp(keys: tuple[str, ...]) -> float:
@@ -1368,7 +1554,7 @@ def normalize_cloud_telemetry(
         "curr_layer": _first_int([proj, act_proj, pstatus_proj, info], ("curr_layer", "current_layer"), 0),
         "total_layers": _first_int([proj, act_proj, pstatus_proj, info], ("total_layers", "total_layer"), 0),
         "remain_time": remain_sec,
-        "print_time": _first_int([proj, act_proj, info], ("print_time", "used_time"), 0),
+        "print_time": 60 * _first_int([proj, act_proj, info], ("print_time", "used_time"), 0),
         "nozzle_temp": _first_num(live_temp_srcs, ("curr_nozzle_temp", "nozzle_temp", "temp_nozzle"), 0.0),
         "target_nozzle_temp": _pick_target_temp(
             ("target_nozzle_temp", "nozzle_target_temp", "set_nozzle_temp", "nozzle_temp_target", "target_temp_nozzle", "nozzle_temperature")
@@ -1387,6 +1573,7 @@ def normalize_cloud_telemetry(
         "max_box_num": _first_int([info], ("max_box_num",), len(box_list)),
         "filaments": filaments,
         "drying_status": drying_status,
+        "ace_boxes": ace_boxes,
         "files": {"local": [], "udisk": [], "video": []},
         "last_error": "",
         "last_error_code": 0,
@@ -1397,11 +1584,10 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
     """Translate normalized Anycubic Cloud telemetry into OrcaSlicer's Bambu push_status JSON."""
     st = str(snap.get("state") or "idle").lower()
     gcode_state = {
-        "printing": "RUNNING",
         "paused": "PAUSE",
         "finished": "FINISH",
         "failed": "FAILED",
-    }.get(st, "IDLE")
+    }.get(st, "RUNNING" if st in ACTIVE_JOB_STATES else "IDLE")
     mc_stage = {
         "RUNNING": 1,
         "PAUSE": 2,
@@ -1460,8 +1646,7 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
         ams_units.append({"id": str(bid), "humidity": "3", "temp": "25.0", "tray": by_box[bid]})
 
     nozzle_dia = _norm_nozzle_diameter(snap.get("nozzle_diameter"), default="0.4")
-    remain_sec = int(snap.get("remain_time") or 0)
-    remain_min = max(0, remain_sec // 60) if remain_sec > 300 else max(0, remain_sec)
+    remain_min = max(0, int(snap.get("remain_time") or 0) // 60)
     ams_bits_hex = f"{((1 << len(ams_units)) - 1):x}" if ams_units else "0"
     tray_bits_hex = f"{tray_exist_mask:x}"
 
@@ -1576,6 +1761,8 @@ class AnycubicCloudSession:
         detail = self.client.get_printer_detail(self.printer_id)
         snap = normalize_cloud_telemetry(self.printer_id, detail, fallback_name=self.printer_name)
         with self._lock:
+            if self._stop.is_set():  # the user switched printers while this request was in flight
+                return snap
             self._telemetry = snap
         if not self._connected_notified:
             self._connected_notified = True
@@ -1585,16 +1772,42 @@ class AnycubicCloudSession:
             self.on_telemetry_cb(dict(snap))
         return snap
 
-    def _loop(self) -> None:
-        while not self._stop.is_set():
+    def refresh_async(self, delay: float = 0.0) -> None:
+        """Poll once in the background (after a command or on user request)."""
+        def _run() -> None:
+            if delay > 0 and self._stop.wait(delay):
+                return
             try:
                 self.poll_once()
             except Exception as exc:
+                cloud_log(f"Cloud refresh error (printer #{self.printer_id}): {exc}")
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _mark_unreachable(self, message: str) -> None:
+        with self._lock:
+            if self._stop.is_set():
+                return
+            self._telemetry = {**self._telemetry, "connected": False, "last_error": message, "last_error_code": 0}
+            snap = dict(self._telemetry)
+        if self.on_telemetry_cb:
+            self.on_telemetry_cb(snap)
+
+    def _loop(self) -> None:
+        failures = 0
+        while not self._stop.is_set():
+            try:
+                self.poll_once()
+                failures = 0
+            except Exception as exc:
+                failures += 1
                 cloud_log(f"Cloud poll error (printer #{self.printer_id}): {exc}")
-                if not self._connected_notified:
-                    self._connected_notified = True
+                if failures == 1 and not self._connected_notified:
                     if self.on_connect_cb:
                         self.on_connect_cb(False, str(self.printer_id), str(exc))
+                # One lost request is normal; an expired sign-in or a lasting outage must not look connected
+                if failures == 3 or (failures == 1 and getattr(exc, "code", None) == AUTH_EXPIRED_CODE):
+                    self._mark_unreachable(str(exc))
             self._stop.wait(self.poll_interval)
 
     def public_telemetry(self) -> Dict[str, Any]:
@@ -1604,12 +1817,9 @@ class AnycubicCloudSession:
     def to_orca_push_status(self) -> Dict[str, Any]:
         return cloud_telemetry_to_orca_push_status(self.public_telemetry())
 
-    def control_print(self, action: str) -> bool:
-        try:
-            self.client.send_printer_tool_command(self.printer_id, action, {})
-            return True
-        except AnycubicCloudError:
-            return False
+    def control(self, command: str, params: Optional[Dict[str, Any]] = None) -> None:
+        self.client.control(self.printer_id, command, params)
+        self.refresh_async(delay=1.5)
 
 
 def _cli() -> int:

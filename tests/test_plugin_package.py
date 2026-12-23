@@ -16,7 +16,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.8-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.10-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -25,6 +25,7 @@ from unittest import mock
 
 from anycubic_orca_plugin.cloud import (
     AnycubicCloudClient,
+    AnycubicCloudError,
     build_oauth_login_url,
     cloud_telemetry_to_orca_push_status,
     extract_cloud_file_id,
@@ -129,7 +130,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.0.8", meta)
+            self.assertIn("Version: 2.0.10", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -825,7 +826,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
             verify_params = types.SimpleNamespace(project_name="verify_job", dev_ip="cloud.anycubic.com", dev_id="100001", filename="")
             self.assertEqual(agent.start_send_gcode_to_sdcard(verify_params, None, None, None), 0)
             from anycubic_orca_plugin.workbench_page import WORKBENCH_HTML
-            self.assertIn("cloudAceSlots", WORKBENCH_HTML)
+            self.assertNotIn("cloudAceSlots", WORKBENCH_HTML)  # status is shown once, in the Dashboard
 
             # Verify start_local_print extracts Metadata/plate_4.gcode from an OrcaSlicer .3mf temp bundle
             with tempfile.TemporaryDirectory() as td:
@@ -1054,6 +1055,189 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
         finally:
             page.on_unload()
             agent.on_unload()
+
+
+class TestCloudControl(unittest.TestCase):
+    """Cloud control orders: wrong envelopes are answered with success but ignored by the printer."""
+
+    IDLE = {"id": 7, "model": "Anycubic Kobra S1", "device_status": 1, "is_printing": 1,
+            "project": {"id": 90, "print_status": 2, "pause": 0}}
+    PRINTING = {**IDLE, "is_printing": 2, "project": {"id": 91, "print_status": 1, "pause": 0}}
+    PAUSED = {**IDLE, "is_printing": 2, "project": {"id": 91, "print_status": 1, "pause": 1}}
+
+    def _send(self, info, command, params=None):
+        client = AnycubicCloudClient(token="t")
+        sent = []
+
+        def fake_request(method, endpoint, payload=None, query=None, require_token=True):
+            if endpoint == "/v2/printer/info":
+                return info
+            self.assertEqual((method, endpoint), ("POST", "/work/operation/sendOrder"))
+            sent.append(payload)
+            return {"msgid": "x"}
+
+        with mock.patch.object(client, "request", side_effect=fake_request):
+            try:
+                client.control(7, command, params)
+            except AnycubicCloudError as exc:
+                self.assertEqual(sent, [])
+                return str(exc)
+        self.assertEqual(len(sent), 1)
+        return sent[0]
+
+    def test_printer_orders_use_string_id_without_project(self):
+        cases = [
+            ("temp", {"heater": "nozzle", "value": 215}, "1216", {"type": 0, "target_nozzle_temp": 215, "target_hotbed_temp": 0}),
+            ("temp", {"heater": "bed", "value": 60}, "1216", {"type": 1, "target_nozzle_temp": 0, "target_hotbed_temp": 60}),
+            ("preheat", {"nozzle": 210, "bed": 60}, "1216", {"type": 2, "target_nozzle_temp": 210, "target_hotbed_temp": 60}),
+            ("fan", {"value": 40}, "1221", {"fan_speed_pct": 40}),
+            ("jog", {"axis": "Y", "delta": -10}, "201", {"axis": 2, "move_type": 0, "distance": 10}),
+            ("home", {"axis": "XY"}, "201", {"axis": 4, "move_type": 2, "distance": 0}),
+            ("home", {"axis": "Z"}, "201", {"axis": 3, "move_type": 2, "distance": 0}),
+            ("motor_off", {}, "1213", None),
+            ("aux_fan", {"value": 55}, "1221", {"aux_fan_speed_pct": 55}),
+            ("box_fan", {"value": 130}, "1221", {"box_fan_level": 100}),
+            ("ai_detect", {"status": 0}, "1243", {"ai_settings": {
+                "status": 0, "type": 2, "count": 60, "sensitivity_level": [1, 1], "notice_type": [0, 1]}}),
+        ]
+        for command, params, order_id, data in cases:
+            with self.subTest(command=command, params=params):
+                self.assertEqual(self._send(self.IDLE, command, params), {"order_id": order_id, "printer_id": 7, "data": data})
+
+    def test_project_orders(self):
+        for command, order_id in (("pause", 2), ("resume", 3), ("stop", 4)):
+            order = self._send(self.PRINTING, command)
+            self.assertEqual((order["order_id"], order["project_id"]), (order_id, 91))
+        order = self._send(self.PRINTING, "speed", {"mode": 3})
+        self.assertEqual((order["order_id"], order["project_id"], order["data"]), (6, 91, {"settings": {"print_speed_mode": 3}}))
+        order = self._send(self.IDLE, "light", {"status": 0})
+        self.assertEqual((order["order_id"], order["data"]), (1233, {"type": 2, "status": 0, "brightness": 0}))
+        order = self._send(self.PAUSED, "unfeed", {"box_id": 1, "slot": 2})
+        self.assertEqual((order["order_id"], order["project_id"]), (1208, 0))
+        self.assertEqual(order["data"], {"multi_color_box": [{"id": 1, "feed_status": {"slot_index": -1, "type": 2}}]})
+        order = self._send(self.IDLE, "set_dry", {"box_id": 1, "status": 1, "target_temp": 45, "duration": 240})
+        self.assertEqual(order["order_id"], 1207)
+        self.assertEqual(order["data"]["multi_color_box"][0]["id"], 1)
+
+    def test_spool_auto_switch_over_cloud_and_lan(self):
+        order = self._send(self.PRINTING, "auto_feed", {"box_id": 1, "status": 1})
+        self.assertEqual((order["order_id"], order["project_id"]), (1212, 0))
+        self.assertEqual(order["data"], {"multi_color_box": [{"id": 1, "auto_feed": 1}]})
+
+        session = AnycubicLanSession("10.0.0.2")
+        with mock.patch.object(session, "publish", return_value=True) as pub:
+            self.assertEqual(AnycubicPrinterAgent._run_lan_command(session, "auto_feed", {"box_id": 0, "status": 0}), (True, ""))
+            self.assertEqual(pub.call_args.args, ("multiColorBox", "setAutoFeed", {"multi_color_box": [{"id": 0, "auto_feed": 0}]}))
+            AnycubicPrinterAgent._run_lan_command(session, "aux_fan", {"value": 20})
+            self.assertEqual(pub.call_args.args, ("fan", "setSpeed", {"aux_fan_speed_pct": 20}))
+            self.assertFalse(AnycubicPrinterAgent._run_lan_command(session, "ai_detect", {"status": 1})[0])
+
+        box = {"id": 0, "auto_feed": 1, "loaded_slot": -1, "slots": [{"index": 0, "type": "PLA"}]}
+        want = [{"id": 0, "auto_feed": True, "loaded_known": True}]
+        session.apply_mqtt_report("multiColorBox", {"data": {"multi_color_box": [box]}})
+        self.assertEqual(session.public_telemetry()["ace_boxes"], want)
+        self.assertEqual(normalize_cloud_telemetry(1, {"info": self.IDLE, "multi_color_box": [box]})["ace_boxes"], want)
+
+    def test_page_always_reports_command_result(self):
+        page, agent = AnycubicWorkbenchPage(), mock.Mock()
+        with mock.patch("anycubic_orca_plugin.workbench_page.get_active_agent", return_value=agent):
+            for outcome, ok in (((True, ""), True), ((False, "no"), False), (RuntimeError("boom"), False)):
+                agent.run_command.side_effect = [outcome]
+                page.on_message({"action": "control", "command": "fan", "value": 1, "req": 5})
+                done = [m for m in page._posted if m.get("type") == "command_done"][-1]
+                self.assertEqual((done["req"], done["ok"]), (5, ok))
+
+    def test_refused_commands_send_nothing(self):
+        for info, command, params in (
+            (self.PRINTING, "jog", {"axis": "X", "delta": 10}),
+            (self.PAUSED, "home", {"axis": "Z"}),
+            (self.PRINTING, "motor_off", {}),
+            (self.PRINTING, "feed", {"box_id": 0, "slot": 0}),
+            (self.IDLE, "stop", {}),
+            (self.IDLE, "speed", {"mode": 2}),
+            (self.IDLE, "z_offset", {"offset": 0.1}),
+            ({**self.IDLE, "device_status": 2}, "temp", {"heater": "nozzle", "value": 200}),
+        ):
+            with self.subTest(command=command):
+                self.assertIsInstance(self._send(info, command, params), str)
+
+    def test_job_state_and_minutes(self):
+        def state(is_printing, status, pause=0, **extra):
+            info = {"device_status": 1, "is_printing": is_printing,
+                    "parameter": {"target_nozzle_temp": 0},
+                    "project": {"id": 5, "print_status": status, "pause": pause, "remain_time": 90,
+                                "settings": json.dumps({"target_nozzle_temp": 220}), **extra}}
+            return normalize_cloud_telemetry(1, {"info": info})
+
+        self.assertEqual(state(2, 1)["state"], "printing")
+        self.assertEqual(state(2, 1, pause=1)["state"], "paused")
+        self.assertEqual(state(1, 2)["state"], "finished")
+        self.assertEqual(state(1, 3)["state"], "cancelled")
+        self.assertEqual(state(2, 6)["state"], "preheating")
+        self.assertEqual(state(1, 1)["state"], "idle")
+        self.assertEqual(state(2, 1)["remain_time"], 90 * 60)
+        self.assertEqual(cloud_telemetry_to_orca_push_status(state(2, 1))["print"]["mc_remaining_time"], 90)
+        self.assertEqual(cloud_telemetry_to_orca_push_status(state(1, 3))["print"]["gcode_state"], "IDLE")
+        # Targets of a finished job must not be shown as current ones
+        self.assertEqual(state(2, 1)["target_nozzle_temp"], 220.0)
+        self.assertEqual(state(1, 2)["target_nozzle_temp"], 0.0)
+
+    def test_lan_time_state_and_usb_print(self):
+        session = AnycubicLanSession("10.0.0.2")
+        session.apply_mqtt_report("info", {"data": {"project": {"state": "paused", "remain_time": 400}}})
+        session.apply_mqtt_report("status", {"state": "busy"})
+        self.assertEqual(session.public_telemetry()["state"], "paused")
+        self.assertEqual(session.to_orca_push_status()["print"]["mc_remaining_time"], 400)
+        session.apply_mqtt_report("status", {"state": "free"})
+        self.assertEqual(session.public_telemetry()["state"], "free")
+        with mock.patch.object(session, "publish", return_value=True) as pub:
+            session.start_local_print_task("a.gcode", source="udisk")
+        self.assertEqual(pub.call_args.args[2]["filetype"], 2)
+
+    def test_agent_routes_page_and_device_tab_to_cloud(self):
+        import time
+        agent = AnycubicPrinterAgent()
+        page = AnycubicWorkbenchPage()
+        with mock.patch("anycubic_orca_plugin.workbench_page.get_active_agent", return_value=agent), \
+             mock.patch.object(AnycubicCloudClient, "get_printer_detail", return_value={"info": self.IDLE}), \
+             mock.patch.object(AnycubicCloudClient, "control") as control:
+            agent.configure_cloud("tok", "en")
+            agent.connect_cloud_printer(7, "S1")
+            try:
+                def wait(n):
+                    end = time.time() + 3
+                    while control.call_count < n and time.time() < end:
+                        time.sleep(0.01)
+                    self.assertEqual(control.call_count, n)
+                    return control.call_args.args
+
+                page.on_message({"action": "control", "command": "fan", "value": 30})
+                self.assertEqual(wait(1)[:2], (7, "fan"))
+                self.assertEqual(agent.command_set_nozzle("7", 200, 1, True), 0)
+                self.assertEqual(wait(2), (7, "temp", {"heater": "nozzle", "value": 200}))
+                self.assertEqual(agent.command_go_home("7", False, False, 1, True), 0)
+                self.assertEqual(wait(3), (7, "home", {"axis": "XY"}))
+                led = json.dumps({"system": {"command": "ledctrl", "led_mode": "off"}})
+                self.assertEqual(agent.send_message_to_printer("7", led, 0, 0), 0)
+                self.assertEqual(wait(4), (7, "light", {"status": False}))
+                # Unsupported over Cloud, or addressed to another printer: refused without sending
+                self.assertEqual(agent.command_auto_leveling("7", 1, True), -1)
+                self.assertEqual(agent.command_set_nozzle("8", 200, 1, True), -1)
+                pause = json.dumps({"print": {"command": "pause"}})
+                self.assertEqual(agent.send_message_to_printer("8", pause, 0, 0), -1)
+                self.assertEqual(control.call_count, 4)
+            finally:
+                agent.disconnect_printer()
+
+    def test_expired_sign_in_is_not_shown_as_connected(self):
+        client = AnycubicCloudClient(token="t")
+        seen = []
+        from anycubic_orca_plugin.cloud import AnycubicCloudSession
+        sess = AnycubicCloudSession(client, 7, on_telemetry_cb=lambda t: (seen.append(t), sess.stop()))
+        with mock.patch.object(client, "get_printer_detail", side_effect=AnycubicCloudError("Login expired", code=10001)):
+            sess._loop()
+        self.assertFalse(seen[0]["connected"])
+        self.assertEqual(seen[0]["last_error"], "Login expired")
 
 
 if __name__ == "__main__":

@@ -57,6 +57,8 @@ except ImportError:  # Allows importing & unit-testing outside embedded OrcaSlic
 
 from .camera_player import CAMERA_PLAYER_HTML
 from .cloud import (
+    CLOUD_COMMANDS,
+    FAN_FIELDS,
     CAMERA_SNAPSHOT_HOST,
     CAMERA_SNAPSHOT_PORT,
     AnycubicCloudClient,
@@ -74,6 +76,7 @@ from .protocol import (
     hex_to_rgb,
     map_model_id_to_orca,
     probe_printer_info,
+    rgb_to_hex,
     sanitize_filename,
 )
 
@@ -374,7 +377,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.0.8"
+    AGENT_VERSION = "2.0.10"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -705,7 +708,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         pid = int(printer_id or 0)
         if client is None or pid <= 0:
             return -1
-        self.disconnect_cloud_printer()
+        # One active printer at a time: switching to a Cloud printer drops the previous LAN or Cloud session
+        self.disconnect_printer()
 
         target_id = str(pid)
         self._version_pushed_for.pop(target_id, None)
@@ -748,10 +752,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             # Push Bambu-compatible telemetry to OrcaSlicer native Device tab
             if self._cloud_session:
                 self._dispatch_orca_message(target_id, self._cloud_session.to_orca_push_status())
-            # Only overwrite Workbench telemetry if LAN session isn't actively connected
-            lan_sess = self.get_session()
-            if lan_sess is None or not lan_sess.public_telemetry().get("connected"):
-                self._notify_pages({"type": "telemetry", "data": snap})
+            self._notify_pages({"type": "telemetry", "data": snap})
 
         csess = AnycubicCloudSession(
             client=client,
@@ -949,7 +950,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             snap = csess.public_telemetry()
             self._push_version_info(target, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
             self._dispatch_orca_message(target, csess.to_orca_push_status())
-            threading.Thread(target=csess.poll_once, daemon=True).start()
+            csess.refresh_async()
             return True
         return False
 
@@ -1166,6 +1167,103 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             csess.stop()
         return 0
 
+    # --- Printer commands (shared by the Workbench page and the native Device tab) ---
+
+    def run_command(self, command: str, params: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
+        """Run a control command on the active printer, over LAN or Cloud. Returns (ok, error message)."""
+        p = params or {}
+        session = self.get_session()
+        csess = self.get_cloud_session()
+        try:
+            if session is not None:
+                if not session.public_telemetry().get("connected"):
+                    return False, "The LAN printer is not connected."
+                return self._run_lan_command(session, command, p)
+            if csess is not None:
+                csess.control(command, p)
+                return True, ""
+        except AnycubicCloudError as exc:
+            cloud_log(f"Cloud command {command!r} failed: {exc}")
+            return False, str(exc)
+        except (TypeError, ValueError):
+            return False, "Invalid value."
+        except OSError as exc:
+            return False, str(exc)
+        return False, "No printer connected."
+
+    @staticmethod
+    def _run_lan_command(session: AnycubicLanSession, cmd: str, p: Dict[str, Any]) -> Tuple[bool, str]:
+        box_id, slot = int(p.get("box_id", 0)), int(p.get("slot", 0))
+        if cmd in ("pause", "resume", "stop"):
+            ok = session.control_print(cmd)
+        elif cmd == "speed":
+            ok = session.set_speed_mode(int(p.get("mode", 2)))
+        elif cmd == "temp":
+            ok = session.set_temp(str(p.get("heater", "nozzle")), int(p.get("value", 0)))
+        elif cmd == "preheat":
+            ok = session.set_temp("nozzle", int(p.get("nozzle", 0))) and session.set_temp("bed", int(p.get("bed", 0)))
+        elif cmd in FAN_FIELDS:
+            ok = session.set_fan(int(p.get("value", 0)), FAN_FIELDS[cmd])
+        elif cmd == "auto_feed":
+            ok = session.set_auto_feed(box_id, bool(p.get("status", 1)))
+        elif cmd == "light":
+            ok = session.set_light(bool(p.get("status", 1)))
+        elif cmd == "home":
+            ok = session.home(str(p.get("axis", "XYZ")))
+        elif cmd == "jog":
+            ok = session.jog(str(p.get("axis", "X")), float(p.get("delta", 10.0)))
+        elif cmd == "motor_off":
+            ok = session.motor_off()
+        elif cmd == "auto_level":
+            ok = session.auto_level()
+        elif cmd == "z_offset":
+            ok = session.set_z_offset(float(p.get("offset", 0.0)))
+        elif cmd == "airpure":
+            ok = session.set_airpure(bool(p.get("status", 1)))
+        elif cmd == "feed":
+            ok = session.feed_filament(box_id, slot, str(p.get("type") or "PLA"))
+        elif cmd == "unfeed":
+            ok = session.unfeed_filament(box_id, slot)
+        elif cmd == "set_slot":
+            ok = session.set_slot_material(box_id, slot, str(p.get("type") or "PLA"), rgb_to_hex(*p["color"]))
+        elif cmd == "set_dry":
+            ok = session.set_ace_drying(box_id, bool(p.get("status", 1)), int(p.get("target_temp", 45)), int(p.get("duration", 240)))
+        elif cmd == "list_files":
+            ok = session.list_files(str(p.get("source", "local")))
+        elif cmd == "delete_file":
+            ok = session.delete_file(str(p.get("filename", "")), str(p.get("source", "local")))
+        elif cmd == "print_file":
+            ok = session.start_local_print_task(str(p.get("filename", "")), source=str(p.get("source", "local")))
+        elif cmd == "extrude":
+            dist = abs(float(p.get("dist", 15.0))) * (-1 if str(p.get("dir", "extrude")) == "retract" else 1)
+            return session.run_gcode_snippet(f"M83\nG1 E{dist:.1f} F{max(60, int(p.get('speed', 150)))}\n")
+        elif cmd == "gcode":
+            return session.run_gcode_snippet(str(p.get("gcode", "")))
+        else:
+            return False, f"Unknown command: {cmd}"
+        return (True, "") if ok else (False, "The command could not be sent to the printer.")
+
+    def _is_active_cloud_printer(self, dev_id: str) -> bool:
+        """Never let a command meant for another printer of the account reach the active one."""
+        csess = self.get_cloud_session()
+        did = str(dev_id or "")
+        return csess is not None and (not did.isdigit() or int(did) == csess.printer_id)
+
+    def _run_native(self, dev_id: str, command: str, params: Optional[Dict[str, Any]] = None) -> int:
+        """Run a Device tab command. Cloud requests go to the background so they never block OrcaSlicer's UI."""
+        if self.get_session() is not None:
+            return 0 if self.run_command(command, params)[0] else -1
+        if command not in CLOUD_COMMANDS or not self._is_active_cloud_printer(dev_id):
+            return -1
+
+        def _run() -> None:
+            ok, err = self.run_command(command, params)
+            if not ok:
+                self._notify_pages({"type": "toast", "message": err})
+
+        threading.Thread(target=_run, daemon=True).start()
+        return 0
+
     # --- Message translation (OrcaSlicer Bambu JSON -> Anycubic MQTT / Cloud) ---
 
     def send_message_to_printer(self, dev_id: str, json_str: str, qos: int, flag: int) -> int:
@@ -1204,7 +1302,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 sess.query_all()
             elif csess is not None:
                 self._dispatch_orca_message(dev_id, csess.to_orca_push_status())
-                threading.Thread(target=csess.poll_once, daemon=True).start()
+                csess.refresh_async()
             return 0
 
         session = self.get_session()
@@ -1216,27 +1314,38 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         p = msg.get("print") or msg.get("system") or msg.get("pushing") or {}
         cmd = str(p.get("command") or "")
 
-        if cmd in ("pause", "resume", "stop"):
-            return 0 if session.control_print(cmd) else -1
-        if cmd == "print_speed":
-            return 0 if session.set_speed_mode(int(p.get("param", 2))) else -1
-        if cmd == "ledctrl":
-            mode = str(p.get("led_mode") or "on").lower()
-            return 0 if session.set_light(mode == "on") else -1
         if cmd == "pushall":
             snap = session.public_telemetry()
             self._push_version_info(dev_id, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
             self._dispatch_orca_message(dev_id, session.to_orca_push_status())
             session.query_all()
             return 0
-        if cmd == "gcode_line":
-            return self._dispatch_gcode_line(session, str(p.get("param") or ""))
-        if cmd == "ams_filament_setting":
-            ams_id = int(p.get("ams_id", 0))
-            tray_id = int(p.get("tray_id", 0))
-            mat = str(p.get("tray_type") or "PLA")
-            col = str(p.get("tray_color") or "FFFFFF")[:6]
-            return 0 if session.set_slot_material(ams_id, tray_id, mat, f"#{col}") else -1
+        return self._dispatch_print_command(dev_id, cmd, p)
+
+    def _dispatch_print_command(self, dev_id: str, cmd: str, p: Dict[str, Any]) -> int:
+        """Translate the Bambu-style commands that work the same over LAN and Cloud."""
+        try:
+            if cmd in ("pause", "resume", "stop"):
+                if self.get_session() is None and not self._is_active_cloud_printer(dev_id):
+                    return -1
+                return 0 if self.run_command(cmd)[0] else -1
+            if cmd == "print_speed":
+                return self._run_native(dev_id, "speed", {"mode": int(p.get("param", 2))})
+            if cmd == "ledctrl":
+                return self._run_native(dev_id, "light", {"status": str(p.get("led_mode") or "on").lower() == "on"})
+            if cmd == "gcode_line":
+                return self._dispatch_gcode_line(dev_id, str(p.get("param") or ""))
+            if cmd == "ams_filament_setting":
+                ams_id = int(p.get("ams_id", 0))
+                external = ams_id >= 254
+                return self._run_native(dev_id, "set_slot", {
+                    "box_id": -1 if external else ams_id,
+                    "slot": 0 if external else int(p.get("tray_id", 0)),
+                    "type": str(p.get("tray_type") or "PLA"),
+                    "color": hex_to_rgb(f"#{str(p.get('tray_color') or 'FFFFFF')[:6]}"),
+                })
+        except (TypeError, ValueError):
+            return -1
         return -7010
 
     def send_message(self, dev_id: str, json_str: str, qos: int, flag: int) -> int:
@@ -1265,82 +1374,63 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 return 0
             p = msg.get("print") or msg.get("pushing") or msg.get("system") or {}
             cmd = str(p.get("command") or "")
-            pid = int(dev_id) if str(dev_id).isdigit() else self._selected_cloud_printer_id
             if cmd == "pushall":
                 csess = self.get_cloud_session()
                 if csess is not None:
                     snap = csess.public_telemetry()
                     self._push_version_info(dev_id, firmware=str(snap.get("firmware") or ""), product_name=str(snap.get("model") or ""), force=True)
                     self._dispatch_orca_message(dev_id, csess.to_orca_push_status())
-                    threading.Thread(target=csess.poll_once, daemon=True).start()
+                    csess.refresh_async()
                 return 0
-            if pid and cmd in ("pause", "resume", "stop"):
-                client.send_printer_tool_command(pid, cmd, {})
-                return 0
+            return self._dispatch_print_command(dev_id, cmd, p)
         except Exception:
             return -1
-        return -7010
 
-    def _dispatch_gcode_line(self, session: AnycubicLanSession, param: str) -> int:
-        lines = [ln.strip() for ln in param.splitlines() if ln.strip()]
-        handled = False
-        for ln in lines:
-            u = ln.upper()
+    def _dispatch_gcode_line(self, dev_id: str, param: str) -> int:
+        results: List[int] = []
+        for ln in param.splitlines():
+            u = ln.strip().upper()
             m_nozzle = re.match(r"^M10[49]\s+S(\d+(?:\.\d+)?)", u)
-            if m_nozzle:
-                session.set_temp("nozzle", int(float(m_nozzle.group(1))))
-                handled = True
-                continue
             m_bed = re.match(r"^M1[49]0\s+S(\d+(?:\.\d+)?)", u)
-            if m_bed:
-                session.set_temp("bed", int(float(m_bed.group(1))))
-                handled = True
-                continue
             m_fan = re.match(r"^M106(?:\s+P\d+)?\s+S(\d+)", u)
-            if m_fan:
-                pct = int(round(int(m_fan.group(1)) * 100 / 255.0))
-                session.set_fan(pct)
-                handled = True
-                continue
-            if u.startswith("M107"):
-                session.set_fan(0)
-                handled = True
-                continue
-            if u.startswith("G28"):
+            if m_nozzle:
+                results.append(self._run_native(dev_id, "temp", {"heater": "nozzle", "value": int(float(m_nozzle.group(1)))}))
+            elif m_bed:
+                results.append(self._run_native(dev_id, "temp", {"heater": "bed", "value": int(float(m_bed.group(1)))}))
+            elif m_fan:
+                results.append(self._run_native(dev_id, "fan", {"value": int(round(int(m_fan.group(1)) * 100 / 255.0))}))
+            elif u.startswith("M107"):
+                results.append(self._run_native(dev_id, "fan", {"value": 0}))
+            elif u.startswith("G28"):
                 axis = "X" if "X" in u and "Y" not in u and "Z" not in u else ("Z" if "Z" in u and "X" not in u else "XYZ")
-                session.home(axis)
-                handled = True
-                continue
-            if u.startswith("G29"):
-                session.auto_level()
-                handled = True
-                continue
-            if u.startswith("M84") or u.startswith("M18"):
-                session.motor_off()
-                handled = True
-                continue
-        if handled:
-            return 0
-        ok, _ = session.run_gcode_snippet(param)
-        return 0 if ok else -1
+                results.append(self._native_home(dev_id, axis))
+            elif u.startswith("G29"):
+                results.append(self._run_native(dev_id, "auto_level"))
+            elif u.startswith(("M84", "M18")):
+                results.append(self._run_native(dev_id, "motor_off"))
+        if results:
+            return min(results)
+        return self._run_native(dev_id, "gcode", {"gcode": param})
+
+    def _native_home(self, dev_id: str, axis: str) -> int:
+        # The cloud has no single "home everything" order; Z has its own button in the Workbench
+        if axis == "XYZ" and self.get_session() is None:
+            axis = "XY"
+        return self._run_native(dev_id, "home", {"axis": axis})
 
     # --- Direct command_* overrides ---
 
     def command_set_nozzle(self, dev_id: str, temp: int, sequence_id: int, lan_mode: bool) -> int:
-        session = self.get_session()
-        return 0 if (session and session.set_temp("nozzle", temp)) else -1
+        return self._run_native(dev_id, "temp", {"heater": "nozzle", "value": temp})
 
     def command_set_bed(self, dev_id: str, temp: int, supports_mqtt_bed_ctrl: bool, sequence_id: int, lan_mode: bool) -> int:
-        session = self.get_session()
-        return 0 if (session and session.set_temp("bed", temp)) else -1
+        return self._run_native(dev_id, "temp", {"heater": "bed", "value": temp})
 
     def command_go_home(self, dev_id: str, is_printing: bool, supports_mqtt_homing: bool, sequence_id: int, lan_mode: bool) -> int:
-        session = self.get_session()
-        return 0 if (session and session.home("X" if is_printing else "XYZ")) else -1
+        return self._native_home(dev_id, "X" if is_printing else "XYZ")
 
     def command_auto_leveling(self, dev_id: str, sequence_id: int, lan_mode: bool) -> int:
-        session = self.get_session()
-        return 0 if (session and session.auto_level()) else -1
+        return self._run_native(dev_id, "auto_level")
 
     def command_xyz_abs(self, dev_id: str, sequence_id: int, lan_mode: bool) -> int:
         return 0
@@ -1357,28 +1447,33 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         sequence_id: int,
         lan_mode: bool,
     ) -> int:
-        session = self.get_session()
-        if not session:
-            return -1
         dist = float(unit) * float(input_val)
         ax = axis.upper()
         if ax in ("X", "Y", "Z"):
-            return 0 if session.jog(ax, dist) else -1
+            return self._run_native(dev_id, "jog", {"axis": ax, "delta": dist})
         if ax == "E":
-            ok, _ = session.run_gcode_snippet(f"M83\nG1 E{dist:.1f} F{max(60, int(speed))}\n")
-            return 0 if ok else -1
+            return self._run_native(dev_id, "extrude", {"dir": "retract" if dist < 0 else "extrude", "dist": abs(dist), "speed": speed})
         return -1
 
     def command_ams_select_tray(self, dev_id: str, tray_id: str, sequence_id: int, lan_mode: bool) -> int:
-        session = self.get_session()
-        if not session:
-            return -1
         idx = int(tray_id)
-        return 0 if session.feed_filament(idx // 4, idx % 4) else -1
+        if idx == 255:  # unload
+            slots = (self.get_active_telemetry() or {}).get("filaments") or []
+            loaded = next((f for f in slots if f.get("loaded") and int(f.get("box_id", -1)) >= 0), {})
+            return self._run_native(dev_id, "unfeed", {"box_id": loaded.get("box_id", 0), "slot": loaded.get("box_slot", 0)})
+        if not 0 <= idx < 16:
+            return -1
+        return self._run_native(dev_id, "feed", {"box_id": idx // 4, "slot": idx % 4})
 
     def command_ams_refresh_rfid(self, dev_id: str, ams_id: int, slot_id: int, sequence_id: int, lan_mode: bool) -> int:
         session = self.get_session()
-        return 0 if (session and session.publish("multiColorBox", "getInfo", None, scope="slicer")) else -1
+        if session is not None:
+            return 0 if session.publish("multiColorBox", "getInfo", None, scope="slicer") else -1
+        csess = self.get_cloud_session()
+        if csess is None:
+            return -1
+        csess.refresh_async()
+        return 0
 
     def command_ams_calibrate(self, dev_id: str, ams_id: int, sequence_id: int, lan_mode: bool) -> int:
         return -7020

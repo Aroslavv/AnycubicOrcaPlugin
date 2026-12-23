@@ -11,6 +11,7 @@ Unofficial native Python plugin (`.whl`, no OrcaSlicer rebuild, no `pip` depende
    - LAN printing (`POST /gcode_upload` + `print:start`, ACE slot mapping, calibration options).
    - Anycubic Cloud mode (open-source REST API client for the `EN` and `CN` regions).
 2. **`Anycubic Workbench` tab**: print preview and control, temperatures, fan, light, axis moves, ACE Pro + filament drying, printer file manager, Cloud printer list, camera.
+   Everything on the Dashboard and Motion tabs works over LAN and Cloud, except functions Anycubic Cloud has no command for (Z-offset, auto leveling, air purifier, G-code console, extrusion, printer storage). Those are hidden while a Cloud printer is active; AI failure detection is the opposite, a Cloud-only setting. Buttons that make no sense in the current state (Start while running, Stop while stopped, motion during a print) are disabled. Over Cloud, X/Y and Z are homed separately, so the Home button in OrcaSlicer's Device tab homes X/Y only.
 3. **Build plate models and textures** for Kobra 4 / X / S1 / S1 Max / 3 / 3 V2 / 3 Max.
 4. **Anycubic profile pack** (`profiles/`) bound to `"printer_agent": "anycubic"`, including Kobra 3 V2 and Kobra 3 Max V2.
 

@@ -23,7 +23,6 @@ from .cloud import (
     build_oauth_login_url,
     clear_cloud_logs,
     get_cloud_logs,
-    normalize_cloud_telemetry,
     remove_cloud_log_listener,
 )
 from .printer_agent import get_active_agent
@@ -31,6 +30,17 @@ from .protocol import discover_printers_ssdp
 
 
 MAX_CLOUD_UPLOAD_BYTES = 150 * 1024 * 1024  # 150 MB safety cap
+
+
+COMMAND_LABELS = {
+    "pause": "Pause", "resume": "Resume", "stop": "Stop", "speed": "Print speed",
+    "temp": "Temperature", "preheat": "Preheat", "fan": "Fan", "light": "Light",
+    "home": "Home", "jog": "Move", "motor_off": "Motors off", "auto_level": "Auto level",
+    "z_offset": "Z-offset", "airpure": "Air purifier", "extrude": "Extruder", "gcode": "G-code",
+    "feed": "Feed", "unfeed": "Retract", "set_dry": "ACE drying",
+    "aux_fan": "Aux fan", "box_fan": "Chamber fan", "auto_feed": "Spool auto-switch", "ai_detect": "AI detection",
+    "list_files": "File list", "print_file": "Print", "delete_file": "Delete file",
+}
 
 
 WORKBENCH_HTML = r"""<!DOCTYPE html>
@@ -154,7 +164,9 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     transition: border-color 0.15s, background 0.15s;
   }
   html.ac-wb button:hover:not(:disabled) { border-color: var(--accent) !important; }
-  html.ac-wb button:disabled { opacity: 0.48; cursor: default; }
+  html.ac-wb button:disabled, html.ac-wb select:disabled, html.ac-wb input:disabled { opacity: 0.42; cursor: not-allowed; }
+  html.ac-wb button.current { border-color: var(--accent) !important; }
+  html.ac-wb [hidden] { display: none !important; }
   html.ac-wb button.primary {
     background: var(--accent) !important;
     border-color: var(--accent) !important;
@@ -258,8 +270,6 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   html.ac-wb .slot { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px; display: flex; flex-direction: column; gap: 6px; }
   html.ac-wb .slot-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 12px; }
   html.ac-wb .swatch { display: inline-block; width: 20px; height: 20px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.38); box-shadow: inset 0 0 0 1px rgba(0,0,0,0.28); flex-shrink: 0; }
-  html.ac-wb .ace-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  html.ac-wb .ace-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; }
   html.ac-wb .file-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
   html.ac-wb .file-item {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
@@ -270,6 +280,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     padding: 8px; border-radius: 6px; background: var(--surface-3); border: 1px solid var(--border); color: var(--accent-2);
   }
   html.ac-wb .jog-grid { display: grid; grid-template-columns: repeat(3, minmax(74px, 1fr)); gap: 6px; max-width: 280px; }
+
+  /* Functions without a cloud equivalent are not offered while connected through Anycubic Cloud */
+  html.ac-wb[data-conn="cloud"] .lan-only { display: none !important; }
+  html.ac-wb:not([data-conn="cloud"]) .cloud-only { display: none !important; }
 
   html.ac-wb #toast {
     position: fixed; right: 16px; bottom: 16px; z-index: 99;
@@ -290,11 +304,11 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     <span id="modelMeta" class="muted">No LAN printer connected</span>
   </div>
   <div class="conn-bar">
-    <button onclick="send('discover')">Scan LAN</button>
+    <button id="btnScan" onclick="scanLan()">Scan LAN</button>
     <select id="discoveredSelect" onchange="pickDiscovered()" style="max-width:210px;"><option value="">Discovered printers...</option></select>
-    <input id="ipInput" placeholder="Printer LAN IP (e.g. 192.168.1.50)" style="width:185px" />
-    <button class="primary" onclick="connectIp()">Connect</button>
-    <button onclick="send('disconnect')">Disconnect</button>
+    <input id="ipInput" placeholder="Printer LAN IP (e.g. 192.168.1.50)" style="width:185px" oninput="refreshControls()" />
+    <button id="btnConnect" class="primary" onclick="connectIp()">Connect</button>
+    <button id="btnDisconnect" onclick="send('disconnect')">Disconnect</button>
   </div>
 </header>
 
@@ -337,7 +351,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           </select>
           <input id="camUrlInput" placeholder="Optional custom stream URL (leave empty for native Cloud / LAN camera)" style="flex:1; min-width:180px;" />
           <button onclick="applyCustomCamUrl()">Apply</button>
-          <button onclick="copyCameraUrl()">Copy URL</button>
+          <button id="btnCopyCam" onclick="copyCameraUrl()">Copy URL</button>
         </div>
       </section>
 
@@ -352,10 +366,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           <div class="stat"><div class="lbl">Remaining</div><div id="remainVal" class="val">--</div></div>
         </div>
         <div class="row">
-          <button onclick="ctrl('pause')">Pause</button>
-          <button onclick="ctrl('resume')">Resume</button>
-          <button class="danger" onclick="ctrl('stop')">Stop</button>
-          <select id="speedSel" onchange="ctrl('speed', {mode: Number(this.value)})" style="margin-left:auto;">
+          <button id="btnPause" data-req="job" onclick="ctrl('pause')">Pause</button>
+          <button id="btnResume" data-req="job" onclick="ctrl('resume')">Resume</button>
+          <button id="btnStop" class="danger" data-req="job" onclick="ctrl('stop')">Stop</button>
+          <select id="speedSel" data-req="job" onchange="ctrl('speed', {mode: Number(this.value)})" style="margin-left:auto;">
             <option value="1">Speed: Quiet</option>
             <option value="2" selected>Speed: Standard</option>
             <option value="3">Speed: Sport</option>
@@ -369,15 +383,23 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     <div class="col-stack">
       <!-- ACE Pro / Multi-Color Box (top-right for immediate visibility) -->
       <section class="card">
-        <h2><span>ACE Pro / Multi-Color Box</span> <button onclick="send('refresh')">Refresh</button></h2>
+        <h2><span>ACE Pro / Multi-Color Box</span> <button data-req="session" onclick="send('refresh')">Refresh</button></h2>
         <div id="slotsWrap" class="slots"><div class="muted">No ACE Pro slots reported yet.</div></div>
-        <div class="row divider">
-          <label class="muted">ACE Drying:</label>
-          <select id="dryBox"><option value="0">ACE 1</option><option value="1">ACE 2</option></select>
-          <input id="dryTemp" type="number" min="35" max="65" value="45" style="width:62px" title="Temp °C" />
-          <input id="dryDur" type="number" min="30" max="720" value="240" style="width:70px" title="Minutes" />
-          <button class="primary" onclick="ctrl('set_dry', {box_id:Number(el('dryBox').value), status:1, target_temp:Number(el('dryTemp').value), duration:Number(el('dryDur').value)})">Start Dry</button>
-          <button onclick="ctrl('set_dry', {box_id:Number(el('dryBox').value), status:0, target_temp:0, duration:0})">Stop Dry</button>
+        <div id="aceControls" class="divider" style="display:flex; flex-direction:column; gap:10px;" hidden>
+          <div class="row">
+            <label class="muted">Unit:</label>
+            <select id="dryBox" onchange="refreshControls()"></select>
+            <label class="muted">Drying:</label>
+            <input id="dryTemp" type="number" min="35" max="65" value="45" style="width:62px" title="Temp °C" />
+            <input id="dryDur" type="number" min="30" max="720" value="240" style="width:70px" title="Minutes" />
+            <button id="btnDryStart" class="primary" data-req="conn" onclick="ctrl('set_dry', {box_id:aceId(), status:1, target_temp:Number(el('dryTemp').value), duration:Number(el('dryDur').value)})">Start Dry</button>
+            <button id="btnDryStop" data-req="conn" onclick="ctrl('set_dry', {box_id:aceId(), status:0, target_temp:0, duration:0})">Stop Dry</button>
+          </div>
+          <div class="row">
+            <label class="muted" title="When a spool runs out, continue from another slot with the same filament">Auto-switch spool on runout:</label>
+            <button id="btnFeedOn" data-req="conn" onclick="ctrl('auto_feed', {box_id:aceId(), status:1})">On</button>
+            <button id="btnFeedOff" data-req="conn" onclick="ctrl('auto_feed', {box_id:aceId(), status:0})">Off</button>
+          </div>
         </div>
         <div id="dryStatus" class="muted"></div>
       </section>
@@ -391,30 +413,48 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="row">
           <input id="nozzleInput" type="number" min="0" max="320" value="210" style="width:74px" />
-          <button onclick="ctrl('temp', {heater:'nozzle', value:Number(el('nozzleInput').value)})">Set Nozzle</button>
+          <button data-req="conn" onclick="ctrl('temp', {heater:'nozzle', value:Number(el('nozzleInput').value)})">Set Nozzle</button>
           <input id="bedInput" type="number" min="0" max="120" value="60" style="width:74px" />
-          <button onclick="ctrl('temp', {heater:'bed', value:Number(el('bedInput').value)})">Set Bed</button>
+          <button data-req="conn" onclick="ctrl('temp', {heater:'bed', value:Number(el('bedInput').value)})">Set Bed</button>
         </div>
         <div class="row">
           <span class="muted">Presets:</span>
-          <button onclick="preheat(210,60)">PLA (210/60)</button>
-          <button onclick="preheat(240,75)">PETG (240/75)</button>
-          <button onclick="preheat(260,100)">ABS (260/100)</button>
-          <button onclick="preheat(0,0)">Cooldown</button>
+          <button data-req="conn" onclick="preheat(210,60)">PLA (210/60)</button>
+          <button data-req="conn" onclick="preheat(240,75)">PETG (240/75)</button>
+          <button data-req="conn" onclick="preheat(260,100)">ABS (260/100)</button>
+          <button data-req="conn" onclick="preheat(0,0)">Cooldown</button>
         </div>
         <div class="row divider">
           <label class="muted">Fan %</label>
           <input id="fanInput" type="number" min="0" max="100" value="0" style="width:66px" />
-          <button onclick="ctrl('fan', {value:Number(el('fanInput').value)})">Set Fan</button>
-          <button onclick="toggleLight()">Light: <span id="lightLbl">ON</span></button>
-          <button onclick="ctrl('auto_level')">Auto Level</button>
-          <button onclick="ctrl('airpure', {status:1})">AirPurifier ON</button>
+          <button data-req="conn" onclick="ctrl('fan', {value:Number(el('fanInput').value)})">Set Fan</button>
+          <span id="chamberFans" class="row" hidden>
+            <label class="muted">Aux %</label>
+            <input id="auxFanInput" type="number" min="0" max="100" value="0" style="width:66px" />
+            <button data-req="conn" onclick="ctrl('aux_fan', {value:Number(el('auxFanInput').value)})">Set Aux</button>
+            <label class="muted">Chamber %</label>
+            <input id="boxFanInput" type="number" min="0" max="100" value="0" style="width:66px" />
+            <button data-req="conn" onclick="ctrl('box_fan', {value:Number(el('boxFanInput').value)})">Set Chamber</button>
+          </span>
         </div>
         <div class="row">
+          <button id="btnLightOn" data-req="conn" onclick="ctrl('light', {status:1})">Light On</button>
+          <button id="btnLightOff" data-req="conn" onclick="ctrl('light', {status:0})">Light Off</button>
+          <span class="row cloud-only">
+            <label class="muted" style="margin-left:8px;">AI failure detection:</label>
+            <button id="btnAiOn" data-req="conn" onclick="ctrl('ai_detect', {status:1})">On</button>
+            <button id="btnAiOff" data-req="conn" onclick="ctrl('ai_detect', {status:0})">Off</button>
+          </span>
+        </div>
+        <div class="row lan-only">
+          <button data-req="idle" onclick="ctrl('auto_level')">Auto Level</button>
+          <button data-req="conn" onclick="ctrl('airpure', {status:1})">Air Purifier On</button>
+          <button data-req="conn" onclick="ctrl('airpure', {status:0})">Air Purifier Off</button>
           <label class="muted">Z-Offset (mm)</label>
           <input id="zoffInput" type="number" step="0.01" value="0.00" style="width:78px" />
-          <button onclick="ctrl('z_offset', {offset:Number(el('zoffInput').value)})">Apply Z-Offset</button>
+          <button data-req="conn" onclick="ctrl('z_offset', {offset:Number(el('zoffInput').value)})">Apply Z-Offset</button>
         </div>
+        <div class="muted cloud-only">Z-offset, auto leveling and the air purifier can only be set over LAN or on the printer itself.</div>
       </section>
     </div>
   </div>
@@ -426,10 +466,9 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     <section class="card">
       <h2><span>Motion &amp; Extruder</span></h2>
       <div class="row">
-        <button onclick="ctrl('home', {axis:'XYZ'})">Home XYZ</button>
-        <button onclick="ctrl('home', {axis:'XY'})">Home XY</button>
-        <button onclick="ctrl('home', {axis:'Z'})">Home Z</button>
-        <button onclick="ctrl('motor_off')">Motors Off</button>
+        <button class="lan-only" data-req="motion" onclick="ctrl('home', {axis:'XYZ'})">Home XYZ</button>
+        <button data-req="motion" onclick="ctrl('home', {axis:'Z'})">Home Z</button>
+        <button data-req="motion" onclick="ctrl('motor_off')">Motors Off</button>
         <select id="stepSel" style="margin-left:auto;">
           <option value="1">Step: 1 mm</option>
           <option value="10" selected>Step: 10 mm</option>
@@ -438,32 +477,33 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="row">
         <div class="jog-grid">
-          <span></span><button onclick="jog('Y',1)">Y+</button><button onclick="jog('Z',1)">Z+</button>
-          <button onclick="jog('X',-1)">X-</button><button onclick="ctrl('home',{axis:'XY'})">Home</button><button onclick="jog('X',1)">X+</button>
-          <span></span><button onclick="jog('Y',-1)">Y-</button><button onclick="jog('Z',-1)">Z-</button>
+          <span></span><button data-req="motion" onclick="jog('Y',1)">Y+</button><button data-req="motion" onclick="jog('Z',1)">Z+</button>
+          <button data-req="motion" onclick="jog('X',-1)">X-</button><button data-req="motion" onclick="ctrl('home',{axis:'XY'})">Home XY</button><button data-req="motion" onclick="jog('X',1)">X+</button>
+          <span></span><button data-req="motion" onclick="jog('Y',-1)">Y-</button><button data-req="motion" onclick="jog('Z',-1)">Z-</button>
         </div>
-        <div class="col-stack" style="margin-left:12px;">
-          <button onclick="ctrl('extrude', {dir:'extrude', dist:15})">Extrude 15 mm</button>
-          <button onclick="ctrl('extrude', {dir:'retract', dist:15})">Retract 15 mm</button>
+        <div class="col-stack lan-only" style="margin-left:12px;">
+          <button data-req="motion" onclick="ctrl('extrude', {dir:'extrude', dist:15})">Extrude 15 mm</button>
+          <button data-req="motion" onclick="ctrl('extrude', {dir:'retract', dist:15})">Retract 15 mm</button>
         </div>
       </div>
-      <div class="divider">
+      <div class="muted cloud-only">Home XY first, then Home Z. Motion buttons stay locked for 20 seconds after homing. The printer refuses moves on an axis that has not been homed.</div>
+      <div class="divider lan-only">
         <div class="muted" style="margin-bottom:6px;">Custom G-code console:</div>
         <textarea id="gcodeBox" rows="4" style="width:100%;" placeholder="Enter G-code commands to run on printer (e.g. G28)"></textarea>
         <div class="row" style="margin-top:8px;">
-          <button class="primary" onclick="send('run_gcode', {gcode: el('gcodeBox').value})">Run G-code</button>
+          <button class="primary" data-req="idle" onclick="runGcode()">Run G-code</button>
           <button onclick="el('gcodeBox').value=''">Clear</button>
         </div>
       </div>
     </section>
 
-    <section class="card">
+    <section class="card lan-only">
       <h2>
-        <span>Printer Files (LAN)</span>
+        <span>Printer Files</span>
         <span class="row">
-          <button onclick="ctrl('list_files', {source:'local'})">Local</button>
-          <button onclick="ctrl('list_files', {source:'udisk'})">USB</button>
-          <button onclick="ctrl('list_files', {source:'video'})">Video</button>
+          <button data-req="conn" onclick="listFiles('local')">Local</button>
+          <button data-req="conn" onclick="listFiles('udisk')">USB</button>
+          <button data-req="conn" onclick="listFiles('video')">Video</button>
         </span>
       </h2>
       <div id="filesList" class="file-list"><div class="muted">Click Local, USB, or Video to list files on the connected LAN printer.</div></div>
@@ -486,11 +526,11 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           </select>
           <button id="cloudAutoLoginBtn" class="primary" onclick="startBrowserCloudLogin()">Sign In with Browser</button>
           <button id="cloudCancelLoginBtn" style="display:none;" onclick="cancelBrowserCloudLogin()">Cancel</button>
-          <button class="danger" onclick="send('cloud_logout')" style="margin-left:auto;">Sign Out</button>
+          <button id="cloudLogoutBtn" class="danger" hidden onclick="send('cloud_logout')" style="margin-left:auto;">Sign Out</button>
         </div>
         <div id="cloudOauthBanner" class="stat" style="display:none; font-size:12px;"></div>
 
-        <details class="divider">
+        <details id="cloudLoginHelp" class="divider">
           <summary class="muted" style="cursor:pointer;">Browser did not open? Copy the login link</summary>
           <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
             <div class="muted">Click <b>Sign In with Browser</b> first, then open this link manually. The sign-in is completed automatically by the registered acnext:// handler.</div>
@@ -504,24 +544,16 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
       <!-- Cloud Printers List -->
       <section class="card">
-        <h2><span>Cloud Printers</span> <button onclick="send('cloud_printers')">Refresh List</button></h2>
-        <div id="cloudList" class="file-list"><div class="muted">Sign in above and click "List Printers" to view printers bound to your Anycubic Cloud account.</div></div>
+        <h2><span>Cloud Printers</span> <button data-req="signed" onclick="send('cloud_printers')">Refresh List</button></h2>
+        <div id="cloudList" class="file-list"><div class="muted">Sign in above and click "Refresh List" to view printers bound to your Anycubic Cloud account.</div></div>
       </section>
     </div>
 
     <div class="col-stack">
-      <!-- Selected Cloud Printer Status & Remote Print -->
+      <!-- Upload & print through the Cloud (status and controls live in the Dashboard) -->
       <section class="card">
-        <h2><span>Cloud Print &amp; Controls</span></h2>
-        <div class="row">
-          <span id="cloudSelectedMeta" class="muted" style="flex:1;">No cloud printer selected.</span>
-          <button onclick="refreshCloudStatus()">Refresh Status</button>
-          <button onclick="cloudCtrl('pause')">Pause</button>
-          <button onclick="cloudCtrl('resume')">Resume</button>
-          <button class="danger" onclick="cloudCtrl('stop')">Stop</button>
-        </div>
-        <div id="cloudStatusBox" class="stat" style="font-size:12px;">Select a printer to inspect Cloud status.</div>
-        <div id="cloudAceSlots" class="ace-chips"></div>
+        <h2><span>Cloud Print</span></h2>
+        <div id="cloudSelectedMeta" class="muted">No cloud printer selected.</div>
 
         <div class="divider row">
           <span class="muted">Extra options for OrcaSlicer Print Plate:</span>
@@ -541,8 +573,8 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
             <label class="muted"><input id="cloudTimelapse" type="checkbox" /> Timelapse</label>
           </div>
           <div class="row">
-            <button id="cloudUploadPrintBtn" class="primary" onclick="startCloudUpload(true)">Upload &amp; Print (Cloud)</button>
-            <button id="cloudUploadOnlyBtn" onclick="startCloudUpload(false)">Upload Only</button>
+            <button id="cloudUploadPrintBtn" class="primary" data-req="cloudprint" onclick="startCloudUpload(true)">Upload &amp; Print (Cloud)</button>
+            <button id="cloudUploadOnlyBtn" data-req="upload" onclick="startCloudUpload(false)">Upload Only</button>
           </div>
           <div id="cloudUploadProgWrap" class="prog-wrap" style="display:none;"><div id="cloudUploadProgBar" class="prog-bar"></div></div>
           <div id="cloudUploadStatus" class="muted"></div>
@@ -551,7 +583,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
       <!-- Cloud Storage Files -->
       <section class="card">
-        <h2><span>Cloud Storage Files</span> <button onclick="send('cloud_files')">Load Cloud Files</button></h2>
+        <h2><span>Cloud Storage Files</span> <button data-req="signed" onclick="send('cloud_files')">Load Cloud Files</button></h2>
         <div id="cloudFilesList" class="file-list"><div class="muted">Click "Load Cloud Files" to view files stored in your Anycubic Cloud account.</div></div>
       </section>
 
@@ -574,7 +606,13 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <script>
 const el = (id) => document.getElementById(id);
-let currentLight = 1;
+let filesSource = 'local';
+let lastTelemetry = {};
+let scanning = false;
+let cloudSignedIn = false;
+let camState = 'stopped';
+let motionLockUntil = 0;
+let cloudPrinters = [];
 let selectedCloudPrinterId = 0;
 let selectedCloudPrinterName = '';
 let cloudBusy = false;
@@ -635,11 +673,33 @@ function send(action, data = {}) {
   }
 }
 
-function ctrl(command, params = {}) { send('control', { command, ...params }); }
+// Every command locks the other function buttons until the plugin reports its result
+let commandSeq = 0;
+const pendingCommands = new Map();
+function ctrl(command, params = {}) {
+  const req = ++commandSeq;
+  const timer = setTimeout(() => { pendingCommands.delete(req); refreshControls(); }, 45000);
+  pendingCommands.set(req, { command, params, timer });
+  send('control', { command, ...params, req });
+  refreshControls();
+}
+function commandDone(msg) {
+  const cmd = pendingCommands.get(msg.req);
+  if (!cmd) return;
+  clearTimeout(cmd.timer);
+  pendingCommands.delete(msg.req);
+  if (msg.ok) noteCommandResult(cmd.command, cmd.params);
+  refreshControls();
+}
+function runGcode() { const gcode = el('gcodeBox').value.trim(); if (gcode) ctrl('gcode', { gcode }); else toast('Enter a G-code command first.'); }
+function scanLan() {
+  scanning = true; refreshControls(); send('discover');
+  setTimeout(() => { scanning = false; refreshControls(); }, 10000);
+}
 function connectIp() { const ip = el('ipInput').value.trim(); if (ip) send('connect', { ip }); }
 function pickDiscovered() { const ip = el('discoveredSelect').value; if (ip) { el('ipInput').value = ip; send('connect', { ip }); } }
-function preheat(n, b) { ctrl('temp', { heater: 'nozzle', value: n }); ctrl('temp', { heater: 'bed', value: b }); }
-function toggleLight() { currentLight = currentLight ? 0 : 1; ctrl('light', { status: currentLight }); }
+function preheat(n, b) { ctrl('preheat', { nozzle: n, bed: b }); }
+function listFiles(source) { filesSource = source; ctrl('list_files', { source }); }
 function jog(axis, sign) { const d = Number(el('stepSel').value) * sign; ctrl('jog', { axis, delta: d }); }
 
 function formatSeconds(sec) {
@@ -656,12 +716,10 @@ function activeCameraUrl() {
 }
 function setCamButtonsState(state, label) {
   const pill = el('camStatePill');
-  const playBtn = el('camPlayBtn');
-  const stopBtn = el('camStopBtn');
   pill.textContent = label || state;
   pill.className = state === 'live' ? 'pill ok' : (state === 'error' ? 'pill err' : 'pill');
-  if (playBtn) playBtn.disabled = (state === 'connecting' || state === 'live');
-  if (stopBtn) stopBtn.disabled = (state === 'stopped');
+  camState = state;
+  refreshControls();
 }
 function clearSnapshotTimer() {
   if (snapshotTimer) { clearInterval(snapshotTimer); snapshotTimer = null; }
@@ -850,20 +908,11 @@ function selectCloudPrinter(printerId, printerName) {
   selectedCloudPrinterName = String(printerName || '');
   updateCloudSelectedMeta();
   send('cloud_select_printer', { printer_id: selectedCloudPrinterId, printer_name: selectedCloudPrinterName });
-  refreshCloudStatus();
 }
 function updateCloudSelectedMeta() {
   el('cloudSelectedMeta').textContent = selectedCloudPrinterId > 0
     ? `Selected: ${selectedCloudPrinterName || 'Printer'} (#${selectedCloudPrinterId})`
     : 'No cloud printer selected.';
-}
-function refreshCloudStatus() {
-  if (!selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
-  send('cloud_printer_status', { printer_id: selectedCloudPrinterId });
-}
-function cloudCtrl(command) {
-  if (!selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
-  send('cloud_control', { printer_id: selectedCloudPrinterId, command });
 }
 function savePrintDefaults() {
   send('set_print_defaults', {
@@ -901,8 +950,7 @@ async function startCloudUpload(startAfter) {
   if (startAfter && !selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
 
   cloudBusy = true;
-  el('cloudUploadPrintBtn').disabled = true;
-  el('cloudUploadOnlyBtn').disabled = true;
+  refreshControls();
   const uploadId = `cu_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   try {
     setCloudUploadProgress(2, `Reading ${file.name}...`, true);
@@ -926,8 +974,7 @@ async function startCloudUpload(startAfter) {
     });
   } catch (err) {
     cloudBusy = false;
-    el('cloudUploadPrintBtn').disabled = false;
-    el('cloudUploadOnlyBtn').disabled = false;
+      refreshControls();
     setCloudUploadProgress(0, `Error: ${err}`, false);
     toast(`Cloud upload error: ${err}`);
   }
@@ -942,9 +989,117 @@ function cloudPrintExisting(fileId, fileName) {
   });
 }
 
+// --- Control availability ---
+const ACTIVE_STATES = ['printing', 'busy', 'heating', 'preheating', 'auto_leveling', 'leveling', 'downloading', 'checking', 'slicing'];
+// Printer state arrives a few seconds after a command. Until it does (or 12 s pass), show the commanded state.
+// Light and AI detection are never reported over Cloud, so there the last choice is only highlighted, not locked.
+const expected = {};
+const lastChoice = {};
+function noteCommandResult(command, p) {
+  const until = Date.now() + (command === 'stop' ? 30000 : 12000);
+  if (command === 'pause') expected.state = { value: 'paused', until };
+  else if (command === 'resume') expected.state = { value: 'printing', until };
+  else if (command === 'stop') expected.state = { value: 'stopping', until };
+  else if (command === 'set_dry') expected['dry' + p.box_id] = { value: Boolean(p.status), until };
+  else if (command === 'auto_feed') expected['feed' + p.box_id] = { value: Boolean(p.status), until };
+  else if (command === 'light') { lastChoice.light = Boolean(p.status); expected.light = { value: Boolean(p.status), until }; }
+  else if (command === 'ai_detect') lastChoice.ai = Boolean(p.status);
+  else if (command === 'home') { motionLockUntil = Date.now() + 20000; setTimeout(refreshControls, 20050); }
+  setTimeout(refreshControls, until - Date.now() + 50);
+}
+function settle(key, reported) {
+  const e = expected[key];
+  if (!e) return reported;
+  if (reported === e.value || Date.now() > e.until) { delete expected[key]; return reported; }
+  return e.value;
+}
+function jobState() {
+  const raw = String(lastTelemetry.state || 'idle').toLowerCase();
+  const reported = raw === 'pause' ? 'paused' : raw;
+  if (expected.state && expected.state.value === 'stopping' && reported !== 'paused' && !ACTIVE_STATES.includes(reported)) delete expected.state;
+  if (expected.state && expected.state.value === 'printing' && ACTIVE_STATES.includes(reported)) delete expected.state;
+  return settle('state', reported);
+}
+function aceId() { return Number(el('dryBox').value || 0); }
+function lockIf(id, cond) { if (cond) el(id).disabled = true; }
+
+function refreshControls() {
+  const t = lastTelemetry;
+  const connected = Boolean(t.connected);
+  const isCloud = t.connection_mode === 'cloud';
+  const state = jobState();
+  const paused = state === 'paused';
+  const stopping = state === 'stopping';
+  const active = ACTIVE_STATES.includes(state);
+  const idle = connected && !active && !paused && !stopping;
+  const waiting = pendingCommands.size > 0;
+  document.documentElement.dataset.conn = isCloud ? 'cloud' : 'lan';
+
+  const allowed = {
+    session: Boolean(t.ip),
+    conn: connected && !waiting,
+    idle: idle && !waiting,
+    motion: idle && !waiting && Date.now() >= motionLockUntil,
+    notprinting: connected && !active && !stopping && !waiting,
+    // LAN state names differ between firmwares, so an unknown LAN state never locks the job buttons
+    job: connected && !waiting && !stopping && (!isCloud || active || paused),
+    signed: cloudSignedIn,
+    upload: cloudSignedIn && !cloudBusy,
+    cloudprint: cloudSignedIn && !cloudBusy && selectedCloudPrinterId > 0 && (!isCloud || !t.ip || idle),
+  };
+  document.querySelectorAll('[data-req]').forEach((b) => { b.disabled = !allowed[b.dataset.req] || b.dataset.lock === '1'; });
+  lockIf('btnPause', paused);
+  lockIf('btnResume', active);
+  // Stop stays available while another command is still being sent
+  const stopPending = [...pendingCommands.values()].some((p) => p.command === 'stop');
+  if (connected && !stopPending && !stopping && (!isCloud || active || paused)) el('btnStop').disabled = false;
+
+  // ACE unit: only what the selected unit can do right now
+  const boxes = t.ace_boxes || [];
+  el('aceControls').hidden = !connected || !boxes.length;
+  const box = boxes.find((b) => b.id === aceId());
+  const dry = (t.drying_status || []).find((d) => d.box_id === aceId());
+  const drying = settle('dry' + aceId(), dry ? Boolean(dry.status) : undefined);
+  lockIf('btnDryStart', drying === true);
+  lockIf('btnDryStop', drying === false);
+  el('dryTemp').disabled = el('dryDur').disabled = drying === true;
+  const autoFeed = settle('feed' + aceId(), box && box.auto_feed !== null ? box.auto_feed : undefined);
+  lockIf('btnFeedOn', autoFeed === true);
+  lockIf('btnFeedOff', autoFeed === false);
+
+  const light = !isCloud && t.light_known ? settle('light', Boolean(t.light)) : undefined;
+  lockIf('btnLightOn', light === true);
+  lockIf('btnLightOff', light === false);
+  const shownLight = light === undefined ? lastChoice.light : light;
+  el('btnLightOn').classList.toggle('current', shownLight === true);
+  el('btnLightOff').classList.toggle('current', shownLight === false);
+  el('btnAiOn').classList.toggle('current', lastChoice.ai === true);
+  el('btnAiOff').classList.toggle('current', lastChoice.ai === false);
+  el('chamberFans').hidden = !/\bS1\b/i.test(`${t.model || ''} ${t.device_name || ''}`) && !['20025', '20028'].includes(String(t.model_id || ''));
+
+  // Connection, camera and account
+  const ip = el('ipInput').value.trim();
+  el('btnScan').disabled = scanning;
+  el('btnConnect').disabled = !ip || (connected && !isCloud && ip === t.ip);
+  el('btnDisconnect').disabled = !t.ip;
+  el('camPlayBtn').disabled = camState === 'connecting' || camState === 'live' || !(connected || customCamUrl);
+  el('camStopBtn').disabled = camState === 'stopped';
+  el('btnCopyCam').disabled = !activeCameraUrl();
+  el('cloudAutoLoginBtn').hidden = cloudSignedIn;
+  el('cloudLoginHelp').hidden = cloudSignedIn;
+  el('cloudLogoutBtn').hidden = !cloudSignedIn;
+  el('cloudRegion').disabled = cloudSignedIn;
+}
+
 // --- Telemetry Rendering ---
 function renderTelemetry(t) {
   if (!t) return;
+  const printerChanged = String(t.ip || '') !== String(lastTelemetry.ip || '');
+  if (printerChanged) {
+    [expected, lastChoice].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
+    motionLockUntil = 0;
+  }
+  lastTelemetry = t;
   const isCloud = t.connection_mode === 'cloud';
   const pill = el('connPill');
   pill.textContent = t.connected ? (isCloud ? 'Connected (Cloud)' : 'Connected (LAN)') : (isCloud ? 'Offline (Cloud)' : 'Disconnected');
@@ -961,9 +1116,8 @@ function renderTelemetry(t) {
   el('remainVal').textContent = formatSeconds(t.remain_time);
   el('nozzleVal').textContent = `${Number(t.nozzle_temp || 0).toFixed(1)} / ${Number(t.target_nozzle_temp || 0).toFixed(0)} °C`;
   el('bedVal').textContent = `${Number(t.bed_temp || 0).toFixed(1)} / ${Number(t.target_bed_temp || 0).toFixed(0)} °C`;
-  currentLight = Number(t.light || 0);
-  el('lightLbl').textContent = currentLight ? 'ON' : 'OFF';
-  el('alertBox').textContent = t.last_error ? `Alert (${t.last_error_code}): ${t.last_error}` : '';
+  if (t.speed_mode && document.activeElement !== el('speedSel')) el('speedSel').value = String(t.speed_mode);
+  el('alertBox').textContent = t.last_error ? `Alert${t.last_error_code ? ' (' + t.last_error_code + ')' : ''}: ${t.last_error}` : '';
 
   const newCamUrl = String(t.camera_url || '').trim();
   if (newCamUrl && newCamUrl !== printerCamUrl) {
@@ -972,44 +1126,24 @@ function renderTelemetry(t) {
 
   const slots = t.filaments || [];
   const wrap = el('slotsWrap');
-  const cloudAce = el('cloudAceSlots');
   if (!slots.length) {
     wrap.innerHTML = '<div class="muted">No ACE Pro slots reported yet.</div>';
-    if (cloudAce) cloudAce.innerHTML = '';
   } else {
     wrap.innerHTML = slots.map((s) => {
       const col = escHtml(s.color || '#afafaf');
+      const unit = (t.ace_boxes || []).find((b) => b.id === s.box_id);
+      const noFeed = s.loaded || s.available === false ? '1' : '';
+      const noRetract = unit && unit.loaded_known && !s.loaded ? '1' : '';
       const title = s.source === 'external' ? 'External' : `ACE ${(s.box_id >= 0 ? s.box_id + 1 : 1)} Slot ${s.box_slot + 1}`;
       return `<div class="slot" style="border-top:4px solid ${col} !important;">
         <div class="slot-head"><span class="swatch" style="background-color:${col} !important;"></span><span>${escHtml(title)}</span>${s.loaded ? '<span class="pill ok" style="margin-left:auto;">Loaded</span>' : ''}</div>
         <div class="muted"><b>${escHtml(s.type || '?')}</b> &middot; ${escHtml(s.brand || 'Anycubic')} &middot; <code>${col.toUpperCase()}</code></div>
-        <div class="row">
-          <button onclick='ctrl("feed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}, type:${jsArg(s.type)}})'>Feed</button>
-          <button onclick='ctrl("unfeed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}})'>Retract</button>
-        </div>
+        ${isCloud && s.source === 'external' ? '' : `<div class="row">
+          <button data-req="notprinting" data-lock="${noFeed}" onclick='ctrl("feed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}, type:${jsArg(s.type)}})'>Feed</button>
+          <button data-req="notprinting" data-lock="${noRetract}" onclick='ctrl("unfeed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}})'>Retract</button>
+        </div>`}
       </div>`;
     }).join('');
-    if (cloudAce) {
-      cloudAce.innerHTML = slots.map((s) => {
-        const col = escHtml(s.color || '#afafaf');
-        const label = s.source === 'external' ? 'Ext' : `A${(s.box_id >= 0 ? s.box_id * 4 : 0) + s.box_slot + 1}`;
-        return `<div class="ace-chip" style="border-left:4px solid ${col} !important;">
-          <span class="swatch" style="width:16px;height:16px;background-color:${col} !important;"></span>
-          <span><b>${escHtml(label)}</b> ${escHtml(s.type || '?')}</span>
-          <span class="muted">${col.toUpperCase()}</span>
-        </div>`;
-      }).join('');
-    }
-  }
-  if (isCloud) {
-    const cParts = [
-      `State: ${String(t.state || 'idle').toUpperCase()}`,
-      `Progress: ${pct}% (${t.curr_layer || 0}/${t.total_layers || 0})`,
-      `Nozzle: ${Number(t.nozzle_temp || 0).toFixed(1)} / ${Number(t.target_nozzle_temp || 0).toFixed(0)}°C`,
-      `Bed: ${Number(t.bed_temp || 0).toFixed(1)} / ${Number(t.target_bed_temp || 0).toFixed(0)}°C`,
-    ];
-    if (slots.length) cParts.push(`ACE/Spools: ${slots.length}`);
-    el('cloudStatusBox').textContent = cParts.join(' | ');
   }
 
   const dry = t.drying_status || [];
@@ -1017,22 +1151,61 @@ function renderTelemetry(t) {
     ? dry.map((d) => `ACE ${d.box_id + 1}: ${d.status ? 'DRYING ' + d.target_temp + '°C (' + d.remain_time + 'm left)' : 'Idle'}`).join(' | ')
     : '';
 
-  const files = (t.files && ((t.files.local && t.files.local.length) ? t.files.local : ((t.files.udisk && t.files.udisk.length) ? t.files.udisk : t.files.video))) || [];
+  const files = (t.files && t.files[filesSource]) || [];
   if (files.length) {
     el('filesList').innerHTML = files.map((f) => {
       const fn = typeof f === 'string' ? f : (f.filename || f.name || JSON.stringify(f));
-      return `<div class="file-item"><span>${escHtml(fn)}</span><span class="row">
-        <button class="primary" onclick='ctrl("print_file", {filename:${jsArg(fn)}})'>Print</button>
-        <button class="danger" onclick='ctrl("delete_file", {filename:${jsArg(fn)}, source:"local"})'>Del</button>
+      const print = filesSource === 'video' ? '' : `<button class="primary" data-req="idle" onclick='ctrl("print_file", {filename:${jsArg(fn)}, source:${jsArg(filesSource)}})'>Print</button>`;
+      return `<div class="file-item"><span>${escHtml(fn)}</span><span class="row">${print}
+        <button class="danger" data-req="idle" onclick='ctrl("delete_file", {filename:${jsArg(fn)}, source:${jsArg(filesSource)}})'>Del</button>
       </span></div>`;
     }).join('');
+  } else {
+    el('filesList').innerHTML = '<div class="muted">No files listed. Click Local, USB, or Video to read them from the printer.</div>';
   }
+  const units = (t.ace_boxes || []).map((b) => b.id);
+  const sel = el('dryBox');
+  if (sel.dataset.units !== units.join()) {
+    const prev = sel.value;
+    sel.dataset.units = units.join();
+    sel.innerHTML = units.map((id) => `<option value="${Number(id)}">ACE ${Number(id) + 1}</option>`).join('');
+    if (units.includes(Number(prev)) && prev !== '') sel.value = prev;
+  }
+  if (printerChanged && cloudPrinters.length) renderCloudPrinters();
+  refreshControls();
+}
+
+function renderCloudPrinters() {
+  el('cloudList').innerHTML = cloudPrinters.length
+    ? cloudPrinters.map((p) => {
+        const pid = Number(p.id || p.printer_id || 0);
+        const pname = String(p.name || p.printer_name || p.device_name || 'Printer');
+        const model = String(p.model || p.machine_name || '');
+        const online = Boolean(p.online || p.device_status === 1 || p.status === 1);
+        const active = pid > 0 && lastTelemetry.connection_mode === 'cloud' && String(lastTelemetry.device_id) === String(pid);
+        return `<div class="file-item">
+          <span><b>${escHtml(pname)}</b> (#${pid}) ${model ? '&middot; ' + escHtml(model) : ''}</span>
+          <span class="row">
+            <span class="pill ${online ? 'ok' : ''}">${online ? 'Online' : 'Offline'}</span>
+            <button ${active ? 'disabled' : ''} onclick='selectCloudPrinter(${pid}, ${jsArg(pname)})'>${active ? 'Active' : 'Select'}</button>
+          </span>
+        </div>`;
+      }).join('')
+    : '<div class="muted">No printers returned.</div>';
 }
 
 function handleMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'telemetry') renderTelemetry(msg.data);
   else if (msg.type === 'toast') toast(msg.message || '');
+  else if (msg.type === 'command_done') commandDone(msg);
+  else if (msg.type === 'connection') {
+    if (!msg.connected) {
+      el('connPill').textContent = 'Not connected';
+      el('connPill').className = 'pill err';
+      el('modelMeta').textContent = `${msg.ip || ''}: ${msg.message || 'connection failed'}`;
+    }
+  }
   else if (msg.type === 'oauth_url') {
     currentOauthUrl = msg.url || '';
     el('cloudOauthUrlBox').textContent = currentOauthUrl;
@@ -1046,12 +1219,14 @@ function handleMessage(msg) {
     if (!waiting && msg.message) toast(msg.message);
   } else if (msg.type === 'camera_config') {
     customCamUrl = String(msg.custom_camera_url || '').trim();
-    if (customCamUrl) el('camUrlInput').value = customCamUrl;
-    renderCameraView();
+    el('camUrlInput').value = customCamUrl;
+    refreshControls();
   } else if (msg.type === 'print_defaults') {
     if (el('defVibCali')) el('defVibCali').checked = Boolean(msg.vibration_compensation);
     if (el('defAiDetect')) el('defAiDetect').checked = Boolean(msg.ai_detect);
   } else if (msg.type === 'discovered') {
+    scanning = false;
+    refreshControls();
     const sel = el('discoveredSelect');
     const list = msg.printers || [];
     sel.innerHTML = '<option value="">Discovered (' + list.length + ')</option>' +
@@ -1076,44 +1251,17 @@ function handleMessage(msg) {
     selectedCloudPrinterId = Number(msg.printer_id || 0);
     selectedCloudPrinterName = String(msg.printer_name || '');
     updateCloudSelectedMeta();
-  } else if (msg.type === 'cloud_printers') {
-    const list = msg.printers || [];
-    el('cloudList').innerHTML = list.length
-      ? list.map((p) => {
-          const pid = Number(p.id || p.printer_id || 0);
-          const pname = String(p.name || p.printer_name || p.device_name || 'Printer');
-          const model = String(p.model || p.machine_name || '');
-          const online = Boolean(p.online || p.device_status === 1 || p.status === 1);
-          const active = pid > 0 && pid === selectedCloudPrinterId;
-          return `<div class="file-item">
-            <span><b>${escHtml(pname)}</b> (#${pid}) ${model ? '&middot; ' + escHtml(model) : ''}</span>
-            <span class="row">
-              <span class="pill ${online ? 'ok' : ''}">${online ? 'Online' : 'Offline'}</span>
-              <button class="${active ? 'primary' : ''}" onclick='selectCloudPrinter(${pid}, ${jsArg(pname)})'>${active ? 'Selected' : 'Select'}</button>
-            </span>
-          </div>`;
-        }).join('')
-      : '<div class="muted">No printers returned.</div>';
-  } else if (msg.type === 'cloud_printer_status') {
-    if (msg.telemetry) {
-      renderTelemetry(msg.telemetry);
-    } else {
-      const info = (msg.detail && msg.detail.info) || {};
-      const state = info.status || info.print_status || info.state || (info.online ? 'ONLINE' : 'UNKNOWN');
-      const prog = info.progress ?? info.print_progress ?? '';
-      const nTemp = info.nozzle_temp ?? info.curr_nozzle_temp ?? '';
-      const nTgt = info.target_nozzle_temp ?? '';
-      const bTemp = info.hotbed_temp ?? info.curr_hotbed_temp ?? '';
-      const bTgt = info.target_hotbed_temp ?? '';
-      const mcb = msg.detail && msg.detail.multi_color_box;
-      const parts = [];
-      if (state !== '') parts.push(`State: ${state}`);
-      if (prog !== '') parts.push(`Progress: ${prog}%`);
-      if (nTemp !== '') parts.push(`Nozzle: ${nTemp}${nTgt !== '' ? ' / ' + nTgt : ''}°C`);
-      if (bTemp !== '') parts.push(`Bed: ${bTemp}${bTgt !== '' ? ' / ' + bTgt : ''}°C`);
-      if (mcb) parts.push('ACE Pro: detected');
-      el('cloudStatusBox').textContent = parts.length ? parts.join(' | ') : 'Cloud printer status updated.';
+    cloudSignedIn = Boolean(msg.configured);
+    if (!cloudSignedIn) {
+      cloudPrinters = [];
+      el('cloudList').innerHTML = '<div class="muted">Sign in above to view printers bound to your Anycubic Cloud account.</div>';
+      el('cloudFilesList').innerHTML = '<div class="muted">Sign in to view files stored in your Anycubic Cloud account.</div>';
     }
+    if (cloudPrinters.length) renderCloudPrinters();
+    refreshControls();
+  } else if (msg.type === 'cloud_printers') {
+    cloudPrinters = msg.printers || [];
+    renderCloudPrinters();
   } else if (msg.type === 'cloud_files') {
     const files = msg.files || [];
     el('cloudFilesList').innerHTML = files.length
@@ -1122,10 +1270,11 @@ function handleMessage(msg) {
           const fname = String(f.name || f.filename || f.old_filename || `File #${fid}`);
           return `<div class="file-item">
             <span>${escHtml(fname)}</span>
-            <button class="primary" onclick='cloudPrintExisting(${jsArg(fid)}, ${jsArg(fname)})'>Print</button>
+            <button class="primary" data-req="cloudprint" onclick='cloudPrintExisting(${jsArg(fid)}, ${jsArg(fname)})'>Print</button>
           </div>`;
         }).join('')
       : '<div class="muted">No cloud files found.</div>';
+    refreshControls();
   } else if (msg.type === 'cloud_logs') {
     const lines = msg.lines || [];
     el('cloudLogBox').textContent = lines.length ? lines.join('\n') : 'No Cloud events logged yet.';
@@ -1160,8 +1309,7 @@ function handleMessage(msg) {
     setCloudUploadProgress(pct, msg.message || '', !msg.done || pct > 0);
     if (msg.done) {
       cloudBusy = false;
-      el('cloudUploadPrintBtn').disabled = false;
-      el('cloudUploadOnlyBtn').disabled = false;
+      refreshControls();
       if (msg.error) toast(`Cloud error: ${msg.error}`);
       else if (msg.message) toast(msg.message);
     }
@@ -1171,7 +1319,7 @@ function handleMessage(msg) {
 if (window.orca && typeof window.orca.onMessage === 'function') {
   window.orca.onMessage(handleMessage);
 }
-window.addEventListener('DOMContentLoaded', () => send('init'));
+window.addEventListener('DOMContentLoaded', () => { refreshControls(); send('init'); });
 </script>
 </body>
 </html>
@@ -1275,7 +1423,7 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
                 if csess is not None:
                     self.post_message({"type": "telemetry", "data": csess.public_telemetry()})
                     if action == "refresh":
-                        threading.Thread(target=csess.poll_once, daemon=True).start()
+                        csess.refresh_async()
                 elif cstate.get("configured") and int(cstate.get("printer_id") or 0) > 0:
                     agent.connect_cloud_printer(int(cstate["printer_id"]), str(cstate.get("printer_name") or ""))
             if cstate.get("configured"):
@@ -1313,7 +1461,11 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
 
         if action == "discover":
             def _scan() -> None:
-                found = discover_printers_ssdp(timeout=2.5)
+                try:
+                    found = discover_printers_ssdp(timeout=2.5)
+                except Exception as exc:
+                    found = []
+                    self.post_message({"type": "toast", "message": f"LAN scan failed: {exc}"})
                 self.post_message({"type": "discovered", "printers": found})
             threading.Thread(target=_scan, daemon=True).start()
             return
@@ -1327,6 +1479,7 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
 
         if action == "disconnect":
             agent.disconnect_printer()
+            self.post_message({"type": "telemetry", "data": {"connected": False}})
             self.post_message({"type": "toast", "message": "Disconnected from Anycubic printer."})
             return
 
@@ -1356,6 +1509,8 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
         if action == "cloud_logout":
             res = agent.logout_cloud()
             self.post_message({"type": "cloud_state", **res})
+            if agent.get_session() is None:
+                self.post_message({"type": "telemetry", "data": {"connected": False}})
             self.post_message({"type": "toast", "message": "Signed out of Anycubic Cloud."})
             return
 
@@ -1364,7 +1519,7 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             pname = str(data.get("printer_name") or "")
             res = agent.select_cloud_printer(pid, pname)
             self.post_message({"type": "cloud_state", **res})
-            self.post_message({"type": "toast", "message": f"Connected Cloud printer: {pname or pid} (active in Dashboard & Device tab)"})
+            self.post_message({"type": "toast", "message": f"Switched to Cloud printer: {pname or pid}"})
             return
 
         if action == "cloud_printers":
@@ -1380,44 +1535,6 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
                 except Exception as exc:
                     self.post_message({"type": "toast", "message": f"Cloud error: {exc}"})
             threading.Thread(target=_fetch_cloud, daemon=True).start()
-            return
-
-        if action == "cloud_printer_status":
-            client = agent.get_cloud_client()
-            if client is None:
-                self.post_message({"type": "toast", "message": "Sign in to Anycubic Cloud first."})
-                return
-            pid = int(data.get("printer_id") or agent.get_cloud_state().get("printer_id") or 0)
-            if pid <= 0:
-                self.post_message({"type": "toast", "message": "Select a Cloud printer first."})
-                return
-            def _fetch_status() -> None:
-                try:
-                    detail = client.get_printer_detail(pid)
-                    snap = normalize_cloud_telemetry(pid, detail, fallback_name=agent.get_cloud_state().get("printer_name") or "")
-                    self.post_message({"type": "cloud_printer_status", "detail": detail, "telemetry": snap})
-                except Exception as exc:
-                    self.post_message({"type": "toast", "message": f"Cloud status error: {exc}"})
-            threading.Thread(target=_fetch_status, daemon=True).start()
-            return
-
-        if action == "cloud_control":
-            client = agent.get_cloud_client()
-            if client is None:
-                self.post_message({"type": "toast", "message": "Sign in to Anycubic Cloud first."})
-                return
-            pid = int(data.get("printer_id") or agent.get_cloud_state().get("printer_id") or 0)
-            cmd = str(data.get("command") or "")
-            if pid <= 0 or cmd not in ("pause", "resume", "stop"):
-                self.post_message({"type": "toast", "message": "Invalid Cloud printer or command."})
-                return
-            def _send_ctrl() -> None:
-                try:
-                    client.send_printer_tool_command(pid, cmd, {})
-                    self.post_message({"type": "toast", "message": f"Sent Cloud command: {cmd}"})
-                except Exception as exc:
-                    self.post_message({"type": "toast", "message": f"Cloud control error: {exc}"})
-            threading.Thread(target=_send_ctrl, daemon=True).start()
             return
 
         if action == "cloud_files":
@@ -1633,79 +1750,18 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             self.post_message({"type": "camera_error", "message": "Select an Anycubic Cloud printer or connect via LAN first."})
             return
 
-        session = agent.get_session()
-        if session is None:
-            csess = agent.get_cloud_session()
-            if csess is not None and action == "control":
-                cmd = str(data.get("command") or "")
-                if cmd in ("pause", "resume", "stop"):
-                    def _run_cloud_cmd() -> None:
-                        ok = csess.control_print(cmd)
-                        self.post_message({"type": "toast", "message": f"Sent Cloud command: {cmd}" if ok else f"Cloud command failed: {cmd}"})
-                    threading.Thread(target=_run_cloud_cmd, daemon=True).start()
-                    return
-                self.post_message({"type": "toast", "message": f"'{cmd}' requires LAN Mode on the printer (Pause/Resume/Stop and Cloud Print work over Cloud)."})
-                return
-            self.post_message({"type": "toast", "message": "Connect to an Anycubic LAN or Cloud printer first."})
-            return
-
-        if action == "run_gcode":
-            gcode = str(data.get("gcode") or "").strip()
-            if gcode:
-                def _run() -> None:
-                    ok, info = session.run_gcode_snippet(gcode)
-                    self.post_message({"type": "toast", "message": f"Running {info}" if ok else f"Failed: {info}"})
-                threading.Thread(target=_run, daemon=True).start()
-            return
-
         if action == "control":
             cmd = str(data.get("command") or "")
-            if cmd in ("pause", "resume", "stop"):
-                session.control_print(cmd)
-            elif cmd == "speed":
-                session.set_speed_mode(int(data.get("mode", 2)))
-            elif cmd == "temp":
-                session.set_temp(str(data.get("heater", "nozzle")), int(data.get("value", 0)))
-            elif cmd == "fan":
-                session.set_fan(int(data.get("value", 0)))
-            elif cmd == "light":
-                session.set_light(bool(data.get("status", 1)))
-            elif cmd == "home":
-                session.home(str(data.get("axis", "XYZ")))
-            elif cmd == "jog":
-                session.jog(str(data.get("axis", "X")), float(data.get("delta", 10.0)))
-            elif cmd == "motor_off":
-                session.motor_off()
-            elif cmd == "auto_level":
-                session.auto_level()
-            elif cmd == "z_offset":
-                session.set_z_offset(float(data.get("offset", 0.0)))
-            elif cmd == "airpure":
-                session.set_airpure(bool(data.get("status", 1)))
-            elif cmd == "start_camera":
-                session.start_camera()
-            elif cmd == "stop_camera":
-                session.stop_camera()
-            elif cmd == "feed":
-                session.feed_filament(int(data.get("box_id", 0)), int(data.get("slot", 0)), str(data.get("type", "PLA")))
-            elif cmd == "unfeed":
-                session.unfeed_filament(int(data.get("box_id", 0)), int(data.get("slot", 0)))
-            elif cmd == "set_dry":
-                session.set_ace_drying(
-                    int(data.get("box_id", 0)),
-                    bool(data.get("status", 1)),
-                    int(data.get("target_temp", 45)),
-                    int(data.get("duration", 240)),
-                )
-            elif cmd == "list_files":
-                session.list_files(str(data.get("source", "local")))
-            elif cmd == "delete_file":
-                session.delete_file(str(data.get("filename", "")), str(data.get("source", "local")))
-            elif cmd == "print_file":
-                session.start_local_print_task(str(data.get("filename", "")))
-            elif cmd == "extrude":
-                dist = abs(float(data.get("dist", 15.0)))
-                if str(data.get("dir", "extrude")) == "retract":
-                    dist = -dist
-                threading.Thread(target=session.run_gcode_snippet, args=(f"M83\nG1 E{dist:.1f} F150\n",), daemon=True).start()
-            self.post_message({"type": "toast", "message": f"Sent command: {cmd}"})
+            def _run_command() -> None:
+                try:
+                    ok, err = agent.run_command(cmd, data)
+                except Exception as exc:  # always answer, the page keeps its buttons locked until it hears back
+                    ok, err = False, str(exc) or type(exc).__name__
+                self.post_message({"type": "command_done", "req": data.get("req"), "ok": ok})
+                self.post_message({"type": "toast", "message": f"{COMMAND_LABELS.get(cmd, cmd)}: sent" if ok else err})
+
+            # LAN commands are instant MQTT publishes (kept in click order); uploads and Cloud requests may take seconds
+            if agent.get_session() is not None and cmd not in ("gcode", "extrude"):
+                _run_command()
+            else:
+                threading.Thread(target=_run_command, daemon=True).start()
