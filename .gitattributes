@@ -3,5 +3,7 @@
 *.bat text eol=crlf
 *.vbs text eol=crlf
 *.txt text eol=crlf
+*.sh text eol=lf
+INSTALL-LINUX.txt text eol=lf
 *.stl binary
 *.png binary

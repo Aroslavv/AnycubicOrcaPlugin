@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the OrcaSlicer 2.5+ plugin wheel (.whl) and the Windows release ZIP.
+"""Build the OrcaSlicer 2.5+ plugin wheel (.whl) and the release ZIP (Windows + Linux).
 
 Usage:
     python build_wheel.py                 # dist/<wheel>.whl + dist/AnycubicOrcaPlugin-<ver>.zip
@@ -49,6 +49,10 @@ RELEASE_FILES = (
     "Install-AnycubicPlugin.ps1",
     "anycubic_oauth_bridge.vbs",
     "INSTALL.txt",
+    "install-linux.sh",
+    "install_linux.py",
+    "anycubic_oauth_bridge.py",
+    "INSTALL-LINUX.txt",
 )
 
 
@@ -154,15 +158,25 @@ def check_installer_version() -> None:
         raise SystemExit(
             f"Install-AnycubicPlugin.ps1 has $PluginVersion={found}, but the package version is {VERSION}."
         )
+    linux = (ROOT / "install_linux.py").read_text(encoding="utf-8")
+    if f'PLUGIN_VERSION = "{VERSION}"' not in linux:
+        raise SystemExit(f"install_linux.py has a different PLUGIN_VERSION than the package ({VERSION}).")
 
 
 def build_release_zip(whl: pathlib.Path) -> pathlib.Path:
-    """Windows release archive: installers + wheel + profile pack under one top-level folder."""
+    """Release archive for Windows and Linux: installers + wheel + profile pack under one top-level folder."""
     top = f"AnycubicOrcaPlugin-{VERSION}"
     zip_path = ROOT / "dist" / f"{top}.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for name in RELEASE_FILES:
-            zf.write(ROOT / name, f"{top}/{name}")
+            data = (ROOT / name).read_bytes()
+            item = zipfile.ZipInfo.from_file(ROOT / name, f"{top}/{name}")
+            item.compress_type = zipfile.ZIP_DEFLATED
+            if name.endswith((".sh", ".py")):  # also correct when built on Windows
+                data = data.replace(b"\r\n", b"\n")
+                item.create_system = 3  # Unix: keep the permission bits
+                item.external_attr = (0o100755 if name.endswith(".sh") else 0o100644) << 16
+            zf.writestr(item, data)
         zf.write(whl, f"{top}/dist/{whl.name}")
         for path in sorted((ROOT / "profiles").rglob("*")):
             if path.is_file():

@@ -1,6 +1,6 @@
 # Anycubic Plugin for OrcaSlicer 2.5+
 
-Unofficial native Python plugin (`.whl`, no OrcaSlicer rebuild, no `pip` dependencies) that adds **Anycubic** printer support to the official **OrcaSlicer 2.5+**.
+Unofficial native Python plugin for Windows and Linux (`.whl`, no OrcaSlicer rebuild, no `pip` dependencies) that adds **Anycubic** printer support to the official **OrcaSlicer 2.5+**.
 
 > This is an independent community project. It is not affiliated with or endorsed by Anycubic.
 
@@ -16,7 +16,7 @@ Unofficial native Python plugin (`.whl`, no OrcaSlicer rebuild, no `pip` depende
 4. **Anycubic profile pack** (`profiles/`) bound to `"printer_agent": "anycubic"`, including Kobra 3 V2 and Kobra 3 Max V2.
 
 ## Anycubic Cloud sign-in
-Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` in `HKCU\Software\Classes` that points to [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
+Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` (Windows: `HKCU\Software\Classes` and [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs); Linux: `~/.config/mimeapps.list` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py)), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
 
 ## Installation (Windows)
 Download `AnycubicOrcaPlugin-<version>.zip` from Releases, extract it and follow [INSTALL.txt](INSTALL.txt):
@@ -37,14 +37,27 @@ Reinstalling (including updates) never overwrites an existing backup and keeps t
 
 The `.whl` alone can also be installed from OrcaSlicer's plugin manager, but then Cloud sign-in does not work (the `acnext://` handler is not registered).
 
+## Installation (Linux)
+Needs `python3`. Start OrcaSlicer once and close it, extract the same `AnycubicOrcaPlugin-<version>.zip` and follow [INSTALL-LINUX.txt](INSTALL-LINUX.txt):
+- install: `sh install-linux.sh` (without `sudo`)
+- uninstall: `sh install-linux.sh --uninstall`
+
+Backups, updates and uninstalling follow the same rules as on Windows. The backup is kept in `anycubic_plugin_backup/` in the OrcaSlicer data folder and in `~/.local/share/anycubic-orca-plugin/` (link handlers).
+
+The distribution and package manager do not matter: the installer looks for the OrcaSlicer data folder in `~/.config/OrcaSlicer`, the Flatpak and Snap folders, and `data_dir` next to a portable build. Any other folder can be given with `--orca-data-dir <folder>`; the link handler is then not registered.
+
+Other options: `--reset-settings`, `--skip-profiles`, `--skip-uri-handler`, `--force`.
+
+Tested on Debian 13 (XFCE) with the OrcaSlicer 2.5.4 AppImage. Flatpak, Snap and other distributions have not been tested yet.
+
 ## Development
 
 ```bash
 python build_wheel.py                       # dist/*.whl + dist/AnycubicOrcaPlugin-<version>.zip
-python -m unittest discover -s tests -v     # tests (some require Windows/PowerShell)
+python -m unittest discover -s tests -v     # tests (some run only on Windows or only on Linux)
 ```
 
-- The version is defined in `anycubic_orca_plugin/__init__.py` (`__version__`). When changing it, also update `$PluginVersion` in `Install-AnycubicPlugin.ps1`, `pyproject.toml` and `AGENT_VERSION` in `printer_agent.py`; `build_wheel.py` stops if the installer version does not match.
+- The version is defined in `anycubic_orca_plugin/__init__.py` (`__version__`). When changing it, also update `$PluginVersion` in `Install-AnycubicPlugin.ps1`, `PLUGIN_VERSION` in `install_linux.py`, `pyproject.toml` and `AGENT_VERSION` in `printer_agent.py`; `build_wheel.py` stops if an installer version does not match. `$ResetSettingsOlderThan` and `RESET_SETTINGS_OLDER_THAN` in the two installers must also be equal.
 - The profiles in `profiles/` can be refreshed from an OrcaSlicer source tree:
   `ANYCUBIC_PROFILES_SRC=<OrcaSlicer>/resources/profiles python build_wheel.py`
 - Vendored libraries in `anycubic_orca_plugin/_vendor/` (paho-mqtt, pyaes) keep their own licenses in `_vendor/LICENSES/`.

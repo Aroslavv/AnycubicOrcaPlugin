@@ -16,12 +16,16 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.0.14-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.1.0-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from unittest import mock
+
+# Debian and Ubuntu desktops install the GNOME screen reader as a Python module that is also called "orca".
+# None makes "import orca" fail, so the plugin is tested the same way everywhere.
+sys.modules["orca"] = None
 
 from anycubic_orca_plugin.cloud import (
     AnycubicCloudClient,
@@ -130,7 +134,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.0.14", meta)
+            self.assertIn("Version: 2.1.0", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -328,6 +332,7 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
 
+    @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
     def test_powershell_installer_and_uninstaller_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             fake_orca = pathlib.Path(td) / "OrcaSlicer"

@@ -1,0 +1,32 @@
+Anycubic OrcaSlicer Plugin 2.1.0 - installation guide (Linux)
+=============================================================
+
+Requirements: OrcaSlicer 2.5.3 or newer (AppImage or Flatpak), python3.
+
+INSTALL
+1. Start OrcaSlicer once, finish its setup wizard and close it.
+2. Extract the whole ZIP archive to any folder and open a terminal there.
+3. Run (without sudo):  sh install-linux.sh
+4. Start OrcaSlicer and accept the plugin permission prompt.
+   OrcaSlicer 2.5.4 may ask again about the "open" event, and once more about
+   the xdg-open command with the full sign-in address when you first sign in.
+5. Select an Anycubic printer and open the "Anycubic Workbench" tab:
+   - Cloud: click "Sign In with Browser". When the browser asks to open the
+     Anycubic link, allow it. The sign-in completes in OrcaSlicer.
+   - LAN: enable LAN Mode on the printer, then click "Scan LAN (SSDP)" or
+     enter its IP.
+
+What the installer does:
+- copies the plugin to ~/.config/OrcaSlicer/orca_plugins/ (Flatpak:
+  ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/)
+- registers the acnext:// and acnextcn:// links in ~/.config/mimeapps.list;
+  this is what makes the Anycubic Cloud sign-in work
+- installs the Anycubic printer profiles and enables printer agents
+- on the FIRST install it backs up the previous settings. Updating keeps that
+  backup, the plugin settings and the Anycubic Cloud sign-in
+  (to start with empty settings: sh install-linux.sh --reset-settings)
+
+UNINSTALL
+Close OrcaSlicer and run:  sh install-linux.sh --uninstall
+The previous settings are restored and the saved Anycubic Cloud session is
+deleted.
