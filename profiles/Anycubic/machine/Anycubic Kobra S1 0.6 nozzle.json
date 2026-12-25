@@ -227,5 +227,7 @@
         "Slope Lift"
     ],
     "z_offset": "0",
-    "printer_agent": "anycubic"
+    "printer_agent": "anycubic",
+    "print_host": "anycubic-anycubic-kobra-s1",
+    "print_host_webui": "https://cloud.anycubic.com"
 }

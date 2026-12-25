@@ -43,7 +43,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$PluginVersion = "2.1.0"
+$PluginVersion = "2.1.2"
 $PluginPrefix  = "anycubic_orca_plugin-"
 # For releases that change the meaning or format of a saved setting: set this to that release (e.g. "2.1.0")
 # and leave it there. Settings saved by older versions are then reset. New settings alone do not need it.
@@ -71,6 +71,7 @@ $PluginCfg    = Join-Path $PluginsRoot "config.json"
 $SystemDir    = Join-Path $OrcaDataDir "system"
 $OrcaConfPath = Join-Path $OrcaDataDir "OrcaSlicer.conf"
 $BackupDir    = Join-Path $OrcaDataDir "anycubic_plugin_backup"
+$ProfileCache = Join-Path $SystemDir "Anycubic.opc"
 $LegacyJsonBak = Join-Path $SystemDir "Anycubic.json.bak_before_anycubic_plugin"
 
 # Registry keys. The 'PrevHandler_<scheme>' value is read by anycubic_oauth_bridge.vbs.
@@ -202,6 +203,7 @@ function Backup-Profiles {
     } else {
         $state = "absent"
     }
+    if (Test-Path -LiteralPath $ProfileCache) { Copy-Item -Force -LiteralPath $ProfileCache -Destination $BackupDir }
     Set-Content -LiteralPath $marker -Value $state -Encoding ASCII
     Write-Ok "Recorded pre-install state of the Anycubic profiles ($state)"
 }
@@ -220,6 +222,10 @@ function Restore-Profiles {
     $dir   = Join-Path $SystemDir "Anycubic"
     if (Test-Path -LiteralPath $dir)  { Remove-Item -Recurse -Force -LiteralPath $dir }
     if (Test-Path -LiteralPath $json) { Remove-Item -Force -LiteralPath $json }
+    # OrcaSlicer has rebuilt its profile cache from the plugin profiles
+    if (Test-Path -LiteralPath $ProfileCache) { Remove-Item -Force -LiteralPath $ProfileCache }
+    $savedCache = Join-Path $BackupDir "Anycubic.opc"
+    if (Test-Path -LiteralPath $savedCache) { Copy-Item -Force -LiteralPath $savedCache -Destination $ProfileCache }
     if ($state -eq "saved") {
         Copy-Item -Force -LiteralPath (Join-Path $BackupDir "Anycubic.json") -Destination $json
         if (Test-Path -LiteralPath (Join-Path $BackupDir "Anycubic")) {
@@ -231,7 +237,7 @@ function Restore-Profiles {
         # its bundled Anycubic profiles on the next start.
         Write-Ok "Removed plugin profiles - OrcaSlicer restores its bundled Anycubic profiles on next start"
     }
-    foreach ($n in @("profiles.state", "Anycubic.json", "Anycubic")) {
+    foreach ($n in @("profiles.state", "Anycubic.json", "Anycubic.opc", "Anycubic")) {
         $p = Join-Path $BackupDir $n
         if (Test-Path -LiteralPath $p) { Remove-Item -Recurse -Force -LiteralPath $p }
     }
@@ -249,8 +255,28 @@ function Write-Conf([string]$Text) {
     [System.IO.File]::WriteAllText($OrcaConfPath, $Text, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+# At every start OrcaSlicer deletes the profiles of vendors that OrcaSlicer.conf does not list.
+# List Anycubic with a placeholder model; the setup wizard still opens and replaces it with the chosen printer.
+function Enable-AnycubicVendor {
+    $text = Read-Conf
+    if ($text -match '"vendor"\s*:\s*"Anycubic"') { return }
+    $entry = '{"vendor": "Anycubic", "model": "Anycubic", "nozzle_diameter": "0.4"}'
+    if ($text -match '"models"\s*:\s*\[\s*\]') {
+        $text = ([regex]'("models"\s*:\s*\[)\s*\]').Replace($text, ('$1' + $entry + ']'), 1)
+    } elseif ($text -match '"models"\s*:\s*\[') {
+        $text = ([regex]'("models"\s*:\s*\[)').Replace($text, ('$1' + $entry + ','), 1)
+    } else {
+        $text = ([regex]'\{').Replace($text, ("{`n    `"models`": [" + $entry + '],'), 1)
+    }
+    Write-Conf $text
+    Write-Ok "Enabled the Anycubic printers in OrcaSlicer"
+}
+
 function Update-OrcaConf {
-    if (-not (Test-Path -LiteralPath $OrcaConfPath)) { return }
+    if (-not (Test-Path -LiteralPath $OrcaConfPath)) {
+        # OrcaSlicer has not been started yet
+        Write-Conf "{`n    `"app`": {`n        `"use_printer_agents`": false,`n        `"last_print_action`": `"export_gcode`"`n    }`n}`n"
+    }
     $text = Read-Conf
     $changed = $false
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
@@ -277,7 +303,10 @@ function Restore-OrcaConf {
         return
     }
     $text = Read-Conf
-    $changed = $false
+    $placeholder = '\{(?=[^{}]*"model"\s*:\s*"Anycubic"\s*[,}])[^{}]*\}'
+    $clean = [regex]::Replace($text, ",\s*$placeholder|$placeholder\s*,?", '')
+    $changed = $clean -ne $text
+    $text = $clean
     foreach ($s in $ConfSettings) {
         $marker = Join-Path $BackupDir "conf_$($s.Key).prev"
         if (-not (Test-Path -LiteralPath $marker)) { continue }
@@ -461,17 +490,19 @@ function Invoke-Install {
     if (-not $SkipProfiles -and (Test-Path -LiteralPath (Join-Path $ProfilesSrc "Anycubic.json"))) {
         New-Item -ItemType Directory -Force -Path $SystemDir | Out-Null
         Backup-Profiles
+        if (Test-Path -LiteralPath $ProfileCache) { Remove-Item -Force -LiteralPath $ProfileCache }
         $targetDir = Join-Path $SystemDir "Anycubic"
         if (Test-Path -LiteralPath $targetDir) { Remove-Item -Recurse -Force -LiteralPath $targetDir }
         Copy-Item -Force -LiteralPath (Join-Path $ProfilesSrc "Anycubic.json") -Destination (Join-Path $SystemDir "Anycubic.json")
         Copy-Item -Recurse -Force -LiteralPath (Join-Path $ProfilesSrc "Anycubic") -Destination $targetDir
         Write-Ok "Installed Anycubic printer profiles to: $SystemDir"
+        Enable-AnycubicVendor
     }
 
     Write-Host ""
     Write-Host "Installation completed successfully!" -ForegroundColor Green
     Write-Host "1. Start OrcaSlicer and accept the plugin permissions."
-    Write-Host "2. Select an Anycubic printer (e.g. Kobra S1 / Kobra 3 / Kobra 4 / Kobra X)."
+    Write-Host "2. Select your Anycubic printer."
     Write-Host "3. 'Anycubic Workbench' tab: 'Sign In with Browser' (Cloud) or 'Scan LAN (SSDP)'."
 }
 

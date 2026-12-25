@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 
-PLUGIN_VERSION = "2.1.0"
+PLUGIN_VERSION = "2.1.2"
 PLUGIN_PREFIX = "anycubic_orca_plugin-"
 # Keep equal to $ResetSettingsOlderThan in Install-AnycubicPlugin.ps1 (explained there).
 RESET_SETTINGS_OLDER_THAN = ""
@@ -34,6 +34,8 @@ SCHEMES = ("acnext", "acnextcn")
 DESKTOP_ID = "anycubic-orca-oauth-bridge.desktop"
 DEFAULTS_SECTION = "[Default Applications]"
 
+PLACEHOLDER_RE = r'\{(?=[^{}]*"model"\s*:\s*"Anycubic"\s*[,}])[^{}]*\}'
+VENDOR_ENTRY = '{"vendor": "Anycubic", "model": "Anycubic", "nozzle_diameter": "0.4"}'
 CONF_SETTINGS = (  # key, original value, new value
     ("use_printer_agents", "false", "true"),
     ("last_print_action", '"export_gcode"', '"print_plate"'),
@@ -220,6 +222,7 @@ class OrcaData:
         self.plugins = root / "orca_plugins"
         self.plugin_cfg = self.plugins / "config.json"
         self.system = root / "system"
+        self.cache = self.system / "Anycubic.opc"  # OrcaSlicer builds it from the profiles
         self.conf = root / "OrcaSlicer.conf"
         self.backup = root / "anycubic_plugin_backup"
 
@@ -334,10 +337,13 @@ class OrcaData:
                     remove(self.backup / "Anycubic")
                     shutil.copytree(folder, self.backup / "Anycubic")
                 state = "saved"
+            if self.cache.is_file():
+                shutil.copyfile(self.cache, self.backup / self.cache.name)
             write_text(marker, state + "\n")
             ok(f"Recorded pre-install state of the Anycubic profiles ({state})")
         self.system.mkdir(parents=True, exist_ok=True)
         remove(folder)
+        remove(self.cache)
         shutil.copyfile(PROFILES_SRC / "Anycubic.json", json_file)
         shutil.copytree(PROFILES_SRC / "Anycubic", folder)
         ok(f"Installed Anycubic printer profiles to: {self.system}")
@@ -349,6 +355,9 @@ class OrcaData:
         json_file, folder = self.system / "Anycubic.json", self.system / "Anycubic"
         remove(folder)
         remove(json_file)
+        remove(self.cache)  # OrcaSlicer has rebuilt it from the plugin profiles
+        if (self.backup / self.cache.name).is_file():
+            shutil.copyfile(self.backup / self.cache.name, self.cache)
         if read_text(marker).strip() == "saved":
             shutil.copyfile(self.backup / "Anycubic.json", json_file)
             if (self.backup / "Anycubic").is_dir():
@@ -356,7 +365,7 @@ class OrcaData:
             ok("Restored original Anycubic profiles")
         else:
             ok("Removed plugin profiles - OrcaSlicer restores its bundled Anycubic profiles on next start")
-        for name in ("Anycubic.json", "Anycubic", "profiles.state"):
+        for name in ("Anycubic.json", "Anycubic", self.cache.name, "profiles.state"):
             remove(self.backup / name)
 
     # ---- OrcaSlicer.conf
@@ -375,13 +384,33 @@ class OrcaData:
             write_text(self.conf, text)
         return text != original
 
+    def enable_vendor(self) -> None:
+        """At every start OrcaSlicer deletes the profiles of vendors that OrcaSlicer.conf does not list.
+
+        List Anycubic with a placeholder model. The setup wizard still opens and replaces it with the chosen printer.
+        """
+        text = read_text(self.conf)
+        if re.search(r'"vendor"\s*:\s*"Anycubic"', text):
+            return
+        new, count = re.subn(r'("models"\s*:\s*\[)(\s*\])?',
+                             lambda m: m[1] + VENDOR_ENTRY + ("]" if m[2] else ","), text, count=1)
+        if not count:
+            new = re.sub(r"\{", lambda _: '{\n    "models": [' + VENDOR_ENTRY + "],", text, count=1)
+        write_text(self.conf, new)
+        ok("Enabled the Anycubic printers in OrcaSlicer")
+
     def update_conf(self) -> None:
-        if not self.conf.is_file():
-            info("OrcaSlicer.conf does not exist yet - start OrcaSlicer once, close it and run this installer again")
-        elif self._replace_conf(restore=False):
+        if not self.conf.is_file():  # OrcaSlicer has not been started yet
+            write_text(self.conf, json.dumps({"app": {k: json.loads(old) for k, old, _ in CONF_SETTINGS}}, indent=4) + "\n")
+        if self._replace_conf(restore=False):
             ok("Updated OrcaSlicer.conf (use_printer_agents, default action 'Print plate')")
 
     def restore_conf(self) -> None:
+        if self.conf.is_file():
+            text = read_text(self.conf)
+            new = re.sub(rf",\s*{PLACEHOLDER_RE}|{PLACEHOLDER_RE}\s*,?", "", text)
+            if new != text:
+                write_text(self.conf, new)
         if self.conf.is_file() and self._replace_conf(restore=True):
             ok("Restored previous settings in OrcaSlicer.conf")
         for marker in self.backup.glob("conf_*.prev"):
@@ -469,11 +498,12 @@ def main() -> int:
             t.update_conf()
             if not args.skip_profiles and (PROFILES_SRC / "Anycubic.json").is_file():
                 t.install_profiles()
+                t.enable_vendor()
         if manage_uri:
             UriHandler().install()
         print("\nInstallation completed successfully!\n"
               "1. Start OrcaSlicer and accept the plugin permissions.\n"
-              "2. Select an Anycubic printer (e.g. Kobra S1 / Kobra 3 / Kobra 4 / Kobra X).\n"
+              "2. Select your Anycubic printer.\n"
               "3. 'Anycubic Workbench' tab: 'Sign In with Browser' (Cloud) or 'Scan LAN (SSDP)'.")
         return 0
     except (InstallError, OSError) as e:

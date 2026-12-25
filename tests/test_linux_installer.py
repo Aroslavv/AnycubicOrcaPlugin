@@ -27,7 +27,7 @@ import install_linux as inst
 from anycubic_orca_plugin.cloud import OAuthCallbackServer
 
 NEW_KEY = inst.WHEEL_NAME[: -len(".whl")]
-DEFAULT_CONF = '{\n    "app": {\n        "use_printer_agents": false,\n        "last_print_action": "export_gcode"\n    }\n}\n'
+DEFAULT_CONF = '{\n    "app": {\n        "use_printer_agents": false,\n        "last_print_action": "export_gcode"\n    },\n    "models": [\n        {\n            "vendor": "Anycubic"\n        }\n    ]\n}\n'
 
 
 def entry(version: str, token: str, prefix: str = inst.PLUGIN_PREFIX) -> dict:
@@ -71,6 +71,7 @@ class LinuxInstallerTest(unittest.TestCase):
         (system / "Anycubic").mkdir(parents=True)
         (system / "Anycubic.json").write_text('{"version":"old"}', encoding="utf-8")
         (system / "Anycubic/original.txt").write_text("stock", encoding="utf-8")
+        (system / "Anycubic.opc").write_text("stock cache")
         conf = self.orca / "OrcaSlicer.conf"
         conf.write_bytes(DEFAULT_CONF.encode())
         old = self.orca / "orca_plugins" / f"{inst.PLUGIN_PREFIX}2.0.7-py3-none-any.whl"
@@ -82,6 +83,8 @@ class LinuxInstallerTest(unittest.TestCase):
 
         for _ in range(2):  # the second run must not overwrite the first backup
             self.run_installer()
+        self.assertFalse((system / "Anycubic.opc").exists())
+        (system / "Anycubic.opc").write_text("rebuilt by OrcaSlicer from the plugin profiles")
         plugin = self.orca / "orca_plugins" / inst.WHEEL_NAME
         self.assertTrue((plugin / inst.WHEEL_NAME).is_file())
         self.assertFalse(old.exists())
@@ -100,11 +103,39 @@ class LinuxInstallerTest(unittest.TestCase):
             self.assertFalse(plugin.exists())
             self.assertEqual(conf.read_bytes().decode(), DEFAULT_CONF)
             self.assertEqual((system / "Anycubic.json").read_text(), '{"version":"old"}')
+            self.assertEqual((system / "Anycubic.opc").read_text(), "stock cache")
             self.assertEqual([p.name for p in (system / "Anycubic").iterdir()], ["original.txt"])
             self.assertEqual(self.mimeapps.read_bytes().decode(), mime)
             self.assertFalse((self.orca / "anycubic_plugin_backup").exists())
             self.assertFalse((self.share / "anycubic-orca-plugin").exists())
             self.assertFalse((self.share / "applications" / inst.DESKTOP_ID).exists())
+
+    def test_vendor_is_enabled_without_touching_other_printers(self):
+        # At every start OrcaSlicer deletes the profiles of vendors that its settings do not list
+        conf = self.orca / "OrcaSlicer.conf"
+        k1 = {"vendor": "Creality", "model": "Creality K1", "nozzle_diameter": "0.4"}
+        s1 = {"vendor": "Anycubic", "model": "Anycubic Kobra S1", "nozzle_diameter": "0.4"}
+        app = {"use_printer_agents": False, "last_print_action": "export_gcode"}
+        rest = {"local_machines": {"192.168.1.5": {"access_code": "x"}}, "presets": {"machine": "My K1"}}
+        for before in (None, {"app": app}, {"app": app, "models": []}, {"app": app, "models": [k1], **rest},
+                       {"app": app, "models": [k1, s1], **rest}):
+            with self.subTest(conf=before):
+                conf.unlink(missing_ok=True)
+                if before:
+                    conf.write_text(json.dumps(before, indent=4))
+                for _ in range(2):
+                    self.run_installer("--skip-uri-handler")
+                after = json.loads(conf.read_text())
+                self.assertTrue(after["app"]["use_printer_agents"])
+                models = (before or {}).get("models", [])
+                self.assertEqual([m for m in after["models"] if m in models], models)
+                self.assertEqual(len(after["models"]), len(models) + (s1 not in models))
+                for key in rest:
+                    self.assertEqual(after.get(key), (before or {}).get(key))
+                self.run_installer("--uninstall", "--skip-uri-handler")
+                restored = json.loads(conf.read_text())
+                self.assertEqual({k: v for k, v in restored.items() if v != []},
+                                 {k: v for k, v in (before or {"app": app}).items() if v != []})
 
     def test_uninstall_keeps_handler_changed_by_another_program(self):
         self.run_installer("--skip-profiles")

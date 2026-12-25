@@ -8,6 +8,7 @@ import hashlib
 import importlib
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.1.0-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.1.2-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -39,7 +40,7 @@ from anycubic_orca_plugin.cloud import (
 from anycubic_orca_plugin.cloud_login_script import AnycubicCloudLoginScript
 from anycubic_orca_plugin.printer_agent import AnycubicPrinterAgent, build_anycubic_ams_mapping_from_params
 from anycubic_orca_plugin.printer_assets import AnycubicPrinterAssets
-from anycubic_orca_plugin.protocol import AnycubicLanSession, map_model_id_to_orca
+from anycubic_orca_plugin.protocol import MODEL_ADDRESSES, AnycubicLanSession, map_model_id_to_orca
 from anycubic_orca_plugin.workbench_page import AnycubicWorkbenchPage
 
 
@@ -134,7 +135,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.1.0", meta)
+            self.assertIn("Version: 2.1.2", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -333,6 +334,29 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
         )
 
     @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
+    def test_powershell_enables_the_vendor_without_touching_other_printers(self):
+        # At every start OrcaSlicer deletes the profiles of vendors that its settings do not list
+        k1 = {"vendor": "Creality", "model": "Creality K1", "nozzle_diameter": "0.4"}
+        app = {"use_printer_agents": False, "last_print_action": "export_gcode"}
+        for before in (None, {"app": app, "models": []}, {"app": app, "models": [k1], "presets": {"machine": "Moja K1 ż"}}):
+            with self.subTest(conf=before), tempfile.TemporaryDirectory() as td:
+                conf = pathlib.Path(td) / "OrcaSlicer.conf"
+                if before:
+                    conf.write_text(json.dumps(before, indent=4, ensure_ascii=False), encoding="utf-8")
+                res = self._run_installer("-OrcaDataDir", td)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                after = json.loads(conf.read_text(encoding="utf-8"))
+                self.assertTrue(after["app"]["use_printer_agents"])
+                models = (before or {}).get("models", [])
+                self.assertEqual([m for m in after["models"] if m["vendor"] != "Anycubic"], models)
+                self.assertEqual(len(after["models"]), len(models) + 1)
+                res = self._run_installer("-Uninstall", "-OrcaDataDir", td)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                restored = json.loads(conf.read_text(encoding="utf-8"))
+                self.assertEqual({k: v for k, v in restored.items() if v != []},
+                                 {k: v for k, v in (before or {"app": app}).items() if v != []})
+
+    @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
     def test_powershell_installer_and_uninstaller_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             fake_orca = pathlib.Path(td) / "OrcaSlicer"
@@ -342,18 +366,23 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
             orig_marker = fake_orca / "system" / "Anycubic" / "original.txt"
             orig_marker.write_text("stock", encoding="utf-8")
             conf = fake_orca / "OrcaSlicer.conf"
-            orig_conf = '{\n    "app": {\n        "use_printer_agents": false,\n        "last_print_action": "export_gcode"\n    }\n}\n'
+            orig_conf = '{\n    "app": {\n        "use_printer_agents": false,\n        "last_print_action": "export_gcode"\n    },\n    "models": [\n        {\n            "vendor": "Anycubic"\n        }\n    ]\n}\n'
             conf.write_text(orig_conf, encoding="utf-8")
             # Leftover of an older plugin version must be replaced, not duplicated
             old_dir = fake_orca / "orca_plugins" / "anycubic_orca_plugin-2.0.7-py3-none-any.whl"
             old_dir.mkdir(parents=True)
             (old_dir / ".install_state.json").write_text(json.dumps({"permissions": {"threading": True}}), encoding="utf-8")
 
+            cache = fake_orca / "system" / "Anycubic.opc"
+            cache.write_text("stock cache", encoding="utf-8")
+
             # Install twice: the second run must not overwrite the first backup
             for _ in range(2):
                 r1 = self._run_installer("-OrcaDataDir", str(fake_orca))
                 self.assertEqual(r1.returncode, 0, f"Install failed: {r1.stdout}\n{r1.stderr}")
 
+            self.assertFalse(cache.exists())
+            cache.write_text("rebuilt by OrcaSlicer from the plugin profiles", encoding="utf-8")
             plug_dir = fake_orca / "orca_plugins" / WHEEL_PATH.name
             self.assertTrue((plug_dir / WHEEL_PATH.name).is_file())
             self.assertFalse(old_dir.exists())
@@ -544,6 +573,10 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
                 self.assertEqual(read_cmd("acnext"), '"C:\\Original\\App.exe" "%1"')
         finally:
             delete_tree(test_root)
+
+    def test_workbench_tab_has_an_icon(self):
+        # OrcaSlicer hides tab labels in a narrow window; a tab without an icon would be invisible
+        self.assertTrue(AnycubicWorkbenchPage().get_icon())
 
     def test_no_manual_token_entry_in_ui(self):
         from anycubic_orca_plugin import cloud_login_script, workbench_page
@@ -1355,6 +1388,217 @@ class TestCloudControl(unittest.TestCase):
         while not cond() and time.time() < end:
             time.sleep(0.01)
         return cond()
+
+    def test_profile_address_selects_the_matching_cloud_printer(self):
+        s1, big = "anycubic-anycubic-kobra-s1", "anycubic-anycubic-kobra-s1-max"
+        account = [{"id": 8, "name": "B", "model": "Anycubic Kobra S1 Max"}, {"id": 7, "name": "A", "model": "Anycubic Kobra S1"}]
+        select = lambda address: agent.connect_printer(types.SimpleNamespace(host=address, dev_id=address))
+        agent, seen, connected, listed = AnycubicPrinterAgent(), {}, [], {}
+        agent.set_on_local_connect_fn(lambda state, dev_id, msg: connected.append((state, dev_id)))
+        agent.set_on_ssdp_msg_fn(lambda raw: listed.update({json.loads(raw)["dev_id"]: json.loads(raw)}))
+
+        def on_local(dev_id, raw):
+            for unit in json.loads(raw).get("print", {}).get("ams", {}).get("ams", []):
+                seen.setdefault(dev_id, set()).update(t["tray_type"] for t in unit["tray"])
+
+        agent.set_on_local_message_fn(on_local)
+        with self._two_printers(), tempfile.TemporaryDirectory() as td:
+            try:
+                # OrcaSlicer selects the printer of the profile before the user has signed in
+                self.assertEqual(select(s1), -1)
+                self.assertEqual(listed[s1]["dev_name"], "Anycubic Kobra S1")
+                self.assertIsNone(agent.get_cloud_session())
+                # After the sign-in it is connected without any further action
+                agent.configure_cloud("tok", "en")
+                agent.update_cached_cloud_printers(account)
+                self.assertTrue(self._wait(lambda: (0, s1) in connected and seen.get(s1)))
+                self.assertEqual(agent.get_cloud_session().printer_id, 7)
+                self.assertEqual(seen[s1], {"PLA"})
+                # It is listed once, under the address; the other printer keeps its own id
+                listed.clear()
+                agent.update_cached_cloud_printers(account)
+                self.assertEqual({k: v["dev_name"] for k, v in listed.items()}, {s1: "A (Cloud)", "8": "B (Cloud)"})
+                # Changing the profile changes the printer
+                self.assertEqual(select(big), 0)
+                self.assertTrue(self._wait(lambda: seen.get(big)))
+                self.assertEqual(agent.get_cloud_session().printer_id, 8)
+                self.assertEqual(seen[big], {"PETG"})
+                # The printer that is not active still reports its own filaments
+                seen.clear()
+                agent.fetch_filament_info(s1, 0)
+                self.assertTrue(self._wait(lambda: seen.get(s1)))
+                self.assertEqual(seen, {s1: {"PLA"}})
+                # A job goes to the printer of the profile, or nowhere
+                gcode = pathlib.Path(td) / "a.gcode"
+                gcode.write_bytes(b"G28\n")
+                client = agent.get_cloud_client()
+                with mock.patch.object(client, "upload_bytes", return_value={"file_id": 1}), \
+                        mock.patch.object(client, "start_print") as start:
+                    job = lambda address: agent.start_local_print(types.SimpleNamespace(
+                        dev_id=address, dev_ip=address, filename=str(gcode), project_name="a", plate_index=1), None, None)
+                    self.assertEqual(job(s1), 0)
+                    self.assertEqual(start.call_args.kwargs["printer_id"], 7)
+                    start.reset_mock()
+                    self.assertNotEqual(job("anycubic-anycubic-kobra-x"), 0)
+                    start.assert_not_called()
+            finally:
+                agent.disconnect_printer()
+
+    def test_profile_address_with_two_printers_of_one_model(self):
+        agent, s1 = AnycubicPrinterAgent(), "anycubic-anycubic-kobra-s1"
+        agent.configure_cloud("tok", "en")
+        agent.update_cached_cloud_printers([{"id": i, "name": n, "model": "Anycubic Kobra S1"} for i, n in ((7, "A"), (9, "B"))])
+        self.assertEqual(agent._real_dev_id(s1), s1)  # never a guess
+        agent._selected_cloud_printer_id = 9  # chosen in the Workbench
+        self.assertEqual(agent._real_dev_id(s1), "9")
+        agent.update_cached_cloud_printers([{"id": 5, "name": "?", "model": "Something new"}])
+        self.assertEqual(agent._real_dev_id("anycubic-anycubic-kobra-3"), "anycubic-anycubic-kobra-3")
+
+    def test_printer_chosen_in_the_workbench_is_the_one_orcaslicer_uses(self):
+        agent, s1, seen, names = AnycubicPrinterAgent(), "anycubic-anycubic-kobra-s1", {}, {}
+        agent.set_on_ssdp_msg_fn(lambda raw: names.update({json.loads(raw)["dev_id"]: json.loads(raw)["dev_name"]}))
+
+        def on_local(dev_id, raw):
+            for unit in json.loads(raw).get("print", {}).get("ams", {}).get("ams", []):
+                seen[dev_id] = unit["tray"][0]["tray_color"]
+
+        def detail(client, printer_id):
+            return {"info": {**TestCloudControl.IDLE, "id": printer_id, "name": f"S1 no. {printer_id}"},
+                    "multi_color_box": [{"id": 0, "slots": [{"index": 0, "type": "PLA", "color": [printer_id, 0, 0], "status": 5}]}]}
+
+        agent.set_on_local_message_fn(on_local)
+        with mock.patch.object(AnycubicCloudClient, "get_printer_detail", autospec=True, side_effect=detail):
+            try:
+                agent.configure_cloud("tok", "en")
+                agent.update_cached_cloud_printers(
+                    [{"id": i, "name": f"S1 no. {i}", "model": "Anycubic Kobra S1"} for i in range(1, 11)])
+                self.assertEqual(agent.connect_printer(types.SimpleNamespace(host=s1, dev_id=s1)), -1)
+                self.assertIsNone(agent.get_cloud_session())
+                self.assertIn("choose it in Anycubic Workbench", names[s1])
+                for chosen in (4, 10):
+                    agent.select_cloud_printer(chosen, f"S1 no. {chosen}")
+                    self.assertTrue(self._wait(lambda: seen.get(s1) == f"{chosen:02X}0000FF"), seen)
+                    self.assertEqual(names[s1], f"S1 no. {chosen} (Cloud)")
+                    self.assertEqual(agent._real_dev_id(s1), str(chosen))
+                # Selecting the printer again in OrcaSlicer keeps the choice made in the Workbench
+                self.assertEqual(agent.connect_printer(types.SimpleNamespace(host=s1, dev_id=s1)), 0)
+                self.assertEqual(agent.get_cloud_session().printer_id, 10)
+                # It is remembered for this model, also after a printer of another model was used and after a restart
+                agent._selected_cloud_printer_id = 99
+                self.assertEqual(agent._real_dev_id(s1), "10")
+                self.assertEqual(agent._read_config()["cloud_printer_by_model"], {s1: 10})
+            finally:
+                agent.disconnect_printer()
+
+    def test_printer_with_its_own_profile_stays_selected_after_a_nozzle_change(self):
+        s1, names, connected = "anycubic-anycubic-kobra-s1", {}, []
+        agent = AnycubicPrinterAgent()
+        agent.set_on_ssdp_msg_fn(lambda raw: names.update({json.loads(raw)["dev_id"]: json.loads(raw)["dev_name"]}))
+        agent.set_on_local_connect_fn(lambda state, dev_id, msg: connected.append((state, dev_id)))
+        account = [{"id": i, "name": f"S1 no. {i}", "model": "Anycubic Kobra S1"} for i in (3, 5)]
+        select = lambda dev_id: agent.connect_printer(types.SimpleNamespace(host=dev_id, dev_id=dev_id))
+        detail = lambda client, pid: {"info": {**TestCloudControl.IDLE, "id": pid, "name": f"S1 no. {pid}", "model": "Anycubic Kobra S1"}}
+        with mock.patch.object(AnycubicCloudClient, "get_printer_detail", autospec=True, side_effect=detail):
+            try:
+                # The profile of printer 5 is selected before the sign-in: it waits, and is not taken for a LAN address
+                own3, own5 = "anycubic-cloud-3", "anycubic-cloud-5"
+                self.assertEqual(select(own5), -1)
+                self.assertIsNone(agent.get_session())
+                agent.configure_cloud("tok", "en")
+                agent.update_cached_cloud_printers(account)
+                self.assertTrue(self._wait(lambda: (0, own5) in connected))
+                self.assertEqual(agent.get_cloud_session().printer_id, 5)
+                # OrcaSlicer refuses to select what was announced before without an access code
+                self.assertNotIn(own3, names)
+                # Another nozzle size selects the general profile of the model: still the same printer
+                self.assertEqual(select(s1), 0)
+                self.assertEqual(agent.get_cloud_session().printer_id, 5)
+                names.clear()
+                select(own3)
+                self.assertEqual(agent._real_dev_id(s1), "3")
+                self.assertEqual(agent._real_dev_id(own3), "3")
+                # Every printer keeps its own name; the general entry does not pretend to be one of them
+                names.clear()
+                agent.update_cached_cloud_printers(account)
+                self.assertEqual(names, {own3: "S1 no. 3 (Cloud)", own5: "S1 no. 5 (Cloud)", s1: "Anycubic Kobra S1 - last used printer"})
+                self.assertEqual(agent._read_config()["cloud_printer_by_model"], {s1: 3})
+                self.assertEqual(agent._read_config()["cloud_printers_in_orca"], [3, 5])
+            finally:
+                agent.disconnect_printer()
+
+    def test_add_printer_profile_creates_a_separate_user_profile(self):
+        from anycubic_orca_plugin import printer_profiles
+        from anycubic_orca_plugin.workbench_page import AnycubicWorkbenchPage
+
+        agent = AnycubicPrinterAgent()
+        agent.update_cached_cloud_printers([
+            {"id": 3, "name": "S1 Garaż", "model": "Anycubic Kobra S1"},
+            {"id": 5, "name": "S1 Garaż", "model": "Anycubic Kobra S1"},
+            {"id": 6, "name": "Hala: 1/2 ", "model": "Anycubic Kobra S1 Max"},
+            {"id": 8, "name": "Anycubic Kobra S1", "model": "Anycubic Kobra S1"},
+            {"id": 9, "name": "?", "model": "Something new"},
+        ])
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(printer_profiles, "orca_data_dir", return_value=pathlib.Path(td)):
+            data = pathlib.Path(td)
+            with self.assertRaises(printer_profiles.ProfileError):  # the plugin profiles are not installed
+                agent.add_printer_profile(3)
+            shutil.copytree(ROOT / "profiles", data / "system")
+            folder = data / "user" / "default" / "machine"
+            folder.mkdir(parents=True)
+            own = folder / "Moja.json"
+            own.write_text('{"name": "Moja", "print_host": "192.168.1.5"}', encoding="utf-8")
+            before = own.read_bytes()
+
+            self.assertEqual(agent.add_printer_profile(3), {"name": "S1 Garaż 0.4 nozzle", "created": True})
+            profile = json.loads((folder / "S1 Garaż 0.4 nozzle.json").read_text(encoding="utf-8"))
+            self.assertEqual((profile["inherits"], profile["print_host"], profile["from"]), ("Anycubic Kobra S1 0.4 nozzle", "anycubic-cloud-3", "User"))
+            # A profile the user has changed or renamed since is recognised and left alone
+            (folder / "S1 Garaż 0.4 nozzle.json").rename(folder / "Inna.json")
+            changed = json.dumps({**profile, "name": "Inna", "nozzle_type": ["hardened_steel"]})
+            (folder / "Inna.json").write_text(changed, encoding="utf-8")
+            self.assertEqual(agent.add_printer_profile(3), {"name": "Inna", "created": False})
+            self.assertEqual((folder / "Inna.json").read_text(encoding="utf-8"), changed)
+            # Names that are taken or not allowed
+            self.assertEqual(agent.add_printer_profile(5)["name"], "S1 Garaż 0.4 nozzle")
+            self.assertEqual(agent.add_printer_profile(6)["name"], "Hala 1 2 0.4 nozzle")
+            self.assertEqual(agent.add_printer_profile(8)["name"], "Anycubic Kobra S1 (#8) 0.4 nozzle")
+            self.assertEqual(own.read_bytes(), before)
+            count = len(list(folder.iterdir()))
+            with self.assertRaises(printer_profiles.ProfileError):
+                agent.add_printer_profile(9)
+            # Two accounts and no hint which one is active: ask instead of writing to the wrong place
+            (data / "user" / "123").mkdir()
+            with self.assertRaises(printer_profiles.ProfileError):
+                agent.add_printer_profile(3)
+            self.assertEqual(len(list(folder.iterdir())), count)
+
+    def test_expired_sign_in_is_shown_until_the_next_sign_in(self):
+        import io
+
+        agent, states, answer = AnycubicPrinterAgent(), [], {"code": 1, "data": []}
+        agent.add_page_listener(lambda m: states.append(m["expired"]) if m.get("type") == "cloud_state" else None)
+        with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(json.dumps(answer).encode())):
+            agent.configure_cloud("tok", "en")
+            agent.get_cloud_client().list_printers()
+            self.assertFalse(agent.get_cloud_state()["expired"])
+            states.clear()
+            answer.update(code=10001, msg="Login information has expired.", data=None)
+            for _ in range(2):
+                with self.assertRaises(AnycubicCloudError):
+                    agent.get_cloud_client().list_printers()
+            self.assertEqual(states, [True])  # reported once
+            self.assertTrue(agent.get_cloud_state()["configured"])
+            agent.configure_cloud("new", "en")
+            self.assertEqual(states, [True, False])
+
+    def test_profiles_name_the_printer_they_are_for(self):
+        machines = [json.loads(p.read_text(encoding="utf-8-sig")) for p in (ROOT / "profiles/Anycubic/machine").glob("*.json")]
+        models = {m["name"]: m["model_id"] for m in machines if m.get("type") == "machine_model"}
+        ours = [m for m in machines if m.get("printer_agent") == "anycubic"]
+        self.assertGreater(len(ours), 20)
+        for m in ours:
+            self.assertEqual(m["print_host"], models[m["printer_model"]], m["name"])
+            self.assertIn(m["print_host"], MODEL_ADDRESSES)
 
     def test_two_cloud_printers_never_swap_filaments(self):
         agent = AnycubicPrinterAgent()

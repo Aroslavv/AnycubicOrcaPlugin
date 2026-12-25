@@ -136,6 +136,11 @@ def export_stock_compatible_profiles() -> int:
     shutil.copytree(src_root / "Anycubic", dst_root / "Anycubic")
 
     updated = 0
+    model_ids = {}
+    for f in (dst_root / "Anycubic" / "machine").glob("*.json"):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if d.get("type") == "machine_model":
+            model_ids[d["name"]] = d["model_id"]
     for f in sorted((dst_root / "Anycubic" / "machine").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
         if d.get("type") == "machine":
@@ -145,6 +150,10 @@ def export_stock_compatible_profiles() -> int:
                 d["host_type"] = "octoprint"
             if any(name.startswith(pref) for pref in LAN_PREFIXES):
                 d["printer_agent"] = "anycubic"
+                # With an address in the profile OrcaSlicer selects the printer itself, without the access code
+                # window. The plugin translates the model to a printer (protocol.MODEL_ADDRESSES).
+                d["print_host"] = model_ids[d["printer_model"]]
+                d["print_host_webui"] = "https://cloud.anycubic.com"
                 updated += 1
             f.write_text(json.dumps(d, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
     return updated

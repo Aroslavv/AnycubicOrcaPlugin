@@ -508,6 +508,15 @@ class AnycubicCloudClient:
         self._properties: Dict[int, Tuple[Optional[Dict[str, Any]], float]] = {}
         self._properties_changed_until = 0.0
         self.api_version = api_version
+        self.expired = False  # the server no longer accepts the saved sign-in
+        self.on_expired_change: Optional[Callable[[], None]] = None
+
+    def _set_expired(self, expired: bool) -> None:
+        if expired == self.expired:
+            return
+        self.expired = expired
+        if self.on_expired_change:
+            self.on_expired_change()
 
     def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         nonce = "".join(random.choices(string.ascii_lowercase + string.digits, k=32))
@@ -604,6 +613,8 @@ class AnycubicCloudClient:
             data_val = parsed.get("data")
             data_summary = f"dict({sorted(data_val.keys())})" if isinstance(data_val, dict) else (f"list(len={len(data_val)})" if isinstance(data_val, list) else type(data_val).__name__)
             cloud_log(f"RESP {status} {path}: code={code} msg={msg!r} data={data_summary}")
+            if require_token and (code in (1, 200) or code == AUTH_EXPIRED_CODE):
+                self._set_expired(code == AUTH_EXPIRED_CODE)
             if code not in (1, 200):
                 raise AnycubicCloudError(str(msg or f"API error {code}"), code=code, status=status)
             return data_val
@@ -2023,7 +2034,8 @@ class AnycubicCloudSession:
                 # One lost request is normal; an expired sign-in or a lasting outage must not look connected
                 if failures == 3 or (failures == 1 and getattr(exc, "code", None) == AUTH_EXPIRED_CODE):
                     self._mark_unreachable(str(exc))
-            self._stop.wait(self.poll_interval)
+            # An expired sign-in stays expired until the user signs in again: only check now and then
+            self._stop.wait(60.0 if self.client.expired else self.poll_interval)
 
     def public_telemetry(self) -> Dict[str, Any]:
         with self._lock:

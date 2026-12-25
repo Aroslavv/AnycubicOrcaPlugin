@@ -10,6 +10,7 @@ Unofficial native Python plugin for Windows and Linux (`.whl`, no OrcaSlicer reb
    - LAN connection over HTTP/AES-128-CBC + MQTT-over-TLS (`:9883`), with telemetry translated to OrcaSlicer's `push_status` format (temperatures, progress, layers, fans, light, ACE Pro / Dual-ACE slots, external spool).
    - LAN printing (`POST /gcode_upload` + `print:start`, ACE slot mapping, calibration options).
    - Anycubic Cloud mode (open-source REST API client for the `EN` and `CN` regions).
+   - The printer profiles point to the real printer: after the Cloud sign-in (or a LAN connection) OrcaSlicer's Device tab connects by itself, without an access code. With several printers of the same model, choose one in the Workbench; the last used printer is remembered per model. "Add to printer list" creates a separate user profile for a printer, so it can be selected directly in Prepare (after one restart of OrcaSlicer).
 2. **`Anycubic Workbench` tab**: print preview and control, temperatures, fan, light, axis moves, ACE Pro + filament drying and flush volume, calibration, print assist, printer file manager, Cloud printer list, camera.
    Everything on the Dashboard and Motion tabs works over LAN and Cloud, except functions Anycubic Cloud has no command for (Z-offset, air purifier, G-code console, printer storage). Those are hidden while a Cloud printer is active; AI failure detection is the opposite, a Cloud-only setting. Buttons that make no sense in the current state (Start while running, Stop while stopped, motion during a print) are disabled. Over Cloud, X/Y and Z are homed separately, so the Home button in OrcaSlicer's Device tab homes X/Y only. Extrude and Retract over Cloud run the printer's own routine: it heats the nozzle and sets the length itself.
 3. **Build plate models and textures** for Kobra 4 / X / S1 / S1 Max / 3 / 3 V2 / 3 Max.
@@ -19,6 +20,8 @@ Unofficial native Python plugin for Windows and Linux (`.whl`, no OrcaSlicer reb
 Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` (Windows: `HKCU\Software\Classes` and [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs); Linux: `~/.config/mimeapps.list` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py)), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
 
 ## Installation (Windows)
+The installer can run before or after the first start of OrcaSlicer. Printers, custom presets and other settings you already have are kept.
+
 Download `AnycubicOrcaPlugin-<version>.zip` from Releases, extract it and follow [INSTALL.txt](INSTALL.txt):
 - install: `Install-AnycubicPlugin.bat`
 - uninstall: `Uninstall-AnycubicPlugin.bat`
@@ -38,7 +41,7 @@ Reinstalling (including updates) never overwrites an existing backup and keeps t
 The `.whl` alone can also be installed from OrcaSlicer's plugin manager, but then Cloud sign-in does not work (the `acnext://` handler is not registered).
 
 ## Installation (Linux)
-Needs `python3`. Start OrcaSlicer once and close it, extract the same `AnycubicOrcaPlugin-<version>.zip` and follow [INSTALL-LINUX.txt](INSTALL-LINUX.txt):
+Needs `python3`. Close OrcaSlicer, extract the same `AnycubicOrcaPlugin-<version>.zip` and follow [INSTALL-LINUX.txt](INSTALL-LINUX.txt):
 - install: `sh install-linux.sh` (without `sudo`)
 - uninstall: `sh install-linux.sh --uninstall`
 

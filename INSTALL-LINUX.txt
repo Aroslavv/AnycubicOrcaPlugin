@@ -1,20 +1,33 @@
-Anycubic OrcaSlicer Plugin 2.1.0 - installation guide (Linux)
+Anycubic OrcaSlicer Plugin 2.1.2 - installation guide (Linux)
 =============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (AppImage or Flatpak), python3.
 
 INSTALL
-1. Start OrcaSlicer once, finish its setup wizard and close it.
+1. Close OrcaSlicer (it does not matter if it has never been started).
 2. Extract the whole ZIP archive to any folder and open a terminal there.
 3. Run (without sudo):  sh install-linux.sh
 4. Start OrcaSlicer and accept the plugin permission prompt.
    OrcaSlicer 2.5.4 may ask again about the "open" event, and once more about
    the xdg-open command with the full sign-in address when you first sign in.
-5. Select an Anycubic printer and open the "Anycubic Workbench" tab:
+5. Select your Anycubic printer (on the first start the setup wizard asks for
+   it) and open the "Anycubic Workbench" tab:
    - Cloud: click "Sign In with Browser". When the browser asks to open the
      Anycubic link, allow it. The sign-in completes in OrcaSlicer.
    - LAN: enable LAN Mode on the printer, then click "Scan LAN (SSDP)" or
      enter its IP.
+6. After the Cloud sign-in OrcaSlicer's own "Device" tab connects to your
+   printer by itself. If you have several printers of the same model, choose one
+   in the Workbench: "Anycubic Cloud" > "Cloud Printers" > "Select". The choice
+   is remembered; select another printer there to switch.
+7. Optional, handy with several printers: "Add to printer list" next to a
+   printer adds it to the printer list in Prepare as a separate profile. Restart
+   OrcaSlicer once; from then on selecting the profile selects that printer.
+   Your existing profiles are not changed.
+   Changes (e.g. another nozzle material) are saved in that profile. Another
+   nozzle size uses the general profile of the model, but the same printer.
+   These profiles stay after the plugin is uninstalled; delete them in
+   OrcaSlicer if you no longer need them.
 
 What the installer does:
 - copies the plugin to ~/.config/OrcaSlicer/orca_plugins/ (Flatpak:

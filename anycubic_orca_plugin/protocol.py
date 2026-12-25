@@ -110,6 +110,33 @@ def map_model_id_to_orca(model_id: str, device_name: str = "") -> str:
     return f"anycubic-model-{mid}" if mid else "anycubic-anycubic-kobra-3"
 
 
+# Printer profiles use the model as their address (print_host), so OrcaSlicer selects a printer called by its model.
+MODEL_ADDRESSES = {slug: name for name, slug in reversed(list(MODEL_ID_MAP.values()))}
+
+
+def cloud_address(printer_id: int) -> str:
+    """The address in the profile of one Cloud printer.
+
+    Not its plain id: OrcaSlicer refuses to select a printer that was announced before and has no access code.
+    """
+    return f"anycubic-cloud-{int(printer_id)}"
+
+
+def cloud_id_of(dev_id: str) -> int:
+    """The Cloud printer an id or a profile address stands for, or 0."""
+    did = str(dev_id or "").strip()
+    number = did[len("anycubic-cloud-"):] if did.startswith("anycubic-cloud-") else did
+    return int(number) if number.isdigit() else 0
+
+
+def model_address_of(model_id: str, device_name: str = "") -> str:
+    """The profile address of a printer, or "" when its model is not known for sure."""
+    slug = map_model_id_to_orca(model_id, device_name)
+    if not str(model_id or "").strip() and "kobra 3" not in (device_name or "").lower() and slug.endswith("kobra-3"):
+        return ""  # only the default of map_model_id_to_orca()
+    return slug if slug in MODEL_ADDRESSES else ""
+
+
 def probe_printer_info(ip: str, timeout: float = 3.0) -> Dict[str, Any]:
     """Query GET http://<ip>:18910/info."""
     req = urllib.request.Request(

@@ -24,5 +24,7 @@
         "hardened_steel"
     ],
     "host_type": "octoprint",
-    "printer_agent": "anycubic"
+    "printer_agent": "anycubic",
+    "print_host": "anycubic-anycubic-kobra-3-max-v2",
+    "print_host_webui": "https://cloud.anycubic.com"
 }

@@ -27,6 +27,7 @@ from .cloud import (
     remove_cloud_log_listener,
 )
 from .printer_agent import get_active_agent
+from .printer_profiles import ProfileError
 from .protocol import discover_printers_ssdp
 
 
@@ -561,6 +562,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           <button id="cloudCancelLoginBtn" style="display:none;" onclick="cancelBrowserCloudLogin()">Cancel</button>
           <button id="cloudLogoutBtn" class="danger" hidden onclick="send('cloud_logout')" style="margin-left:auto;">Sign Out</button>
         </div>
+        <div id="cloudExpiredNote" class="stat" style="font-size:12px;" hidden>Your Anycubic Cloud session has expired, for example because you signed in on another computer. Sign in again to continue.</div>
         <div id="cloudOauthBanner" class="stat" style="display:none; font-size:12px;"></div>
 
         <details id="cloudLoginHelp" class="divider">
@@ -947,6 +949,10 @@ function selectCloudPrinter(printerId, printerName) {
   updateCloudSelectedMeta();
   send('cloud_select_printer', { printer_id: selectedCloudPrinterId, printer_name: selectedCloudPrinterName });
 }
+const profileNotes = {};
+function addPrinterProfile(printerId) {
+  send('cloud_add_profile', { printer_id: Number(printerId || 0) });
+}
 function updateCloudSelectedMeta() {
   el('cloudSelectedMeta').textContent = selectedCloudPrinterId > 0
     ? `Selected: ${selectedCloudPrinterName || 'Printer'} (#${selectedCloudPrinterId})`
@@ -1298,6 +1304,7 @@ function renderCloudPrinters() {
           <span><b>${escHtml(pname)}</b> (#${pid}) ${model ? '&middot; ' + escHtml(model) : ''}</span>
           <span class="row">
             <span class="pill ${online ? 'ok' : ''}">${online ? 'Online' : 'Offline'}</span>
+            <button id="addProfile${pid}" title="Adds this printer to the printer list in Prepare as a separate profile. Existing profiles are not changed." onclick="addPrinterProfile(${pid})">${escHtml(profileNotes[pid] || 'Add to printer list')}</button>
             <button ${active ? 'disabled' : ''} onclick='selectCloudPrinter(${pid}, ${jsArg(pname)})'>${active ? 'Active' : 'Select'}</button>
           </span>
         </div>`;
@@ -1309,6 +1316,12 @@ function handleMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'telemetry') renderTelemetry(msg.data);
   else if (msg.type === 'toast') toast(msg.message || '');
+  else if (msg.type === 'profile_added') {
+    profileNotes[msg.printer_id] = msg.created ? 'Added - restart OrcaSlicer' : 'On the printer list';
+    const button = el(`addProfile${msg.printer_id}`);  // not the whole list: that would swallow a click on the next printer
+    if (button) button.textContent = profileNotes[msg.printer_id];
+    toast(msg.message || '');
+  }
   else if (msg.type === 'command_done') commandDone(msg);
   else if (msg.type === 'connection') {
     if (!msg.connected) {
@@ -1346,7 +1359,13 @@ function handleMessage(msg) {
   } else if (msg.type === 'cloud_state') {
     const pill = el('cloudPill');
     const dot = el('cloudTabDot');
-    if (msg.configured) {
+    el('cloudExpiredNote').hidden = !msg.expired;
+    if (msg.expired) {
+      pill.textContent = 'Session expired - sign in again';
+      pill.className = 'pill err';
+      dot.textContent = 'EXPIRED';
+      dot.className = 'pill err';
+    } else if (msg.configured) {
       const reg = String(msg.region || 'en').toUpperCase();
       pill.textContent = msg.user_name ? `${msg.user_name} (${reg})` : `Signed in (${reg})`;
       pill.className = 'pill ok';
@@ -1362,7 +1381,7 @@ function handleMessage(msg) {
     selectedCloudPrinterId = Number(msg.printer_id || 0);
     selectedCloudPrinterName = String(msg.printer_name || '');
     updateCloudSelectedMeta();
-    cloudSignedIn = Boolean(msg.configured);
+    cloudSignedIn = Boolean(msg.configured) && !msg.expired;
     if (!cloudSignedIn) {
       cloudPrinters = [];
       el('cloudList').innerHTML = '<div class="muted">Sign in above to view printers bound to your Anycubic Cloud account.</div>';
@@ -1467,7 +1486,9 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
         return WORKBENCH_HTML
 
     def get_icon(self) -> str:
-        return ""
+        # Image bundled with OrcaSlicer. In a narrow window OrcaSlicer shows tabs as icons only,
+        # so without an icon the tab becomes invisible.
+        return "tab_multi_active"
 
     def on_load(self) -> None:
         self._attach_listener()
@@ -1631,6 +1652,20 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             res = agent.select_cloud_printer(pid, pname)
             self.post_message({"type": "cloud_state", **res})
             self.post_message({"type": "toast", "message": f"Switched to Cloud printer: {pname or pid}"})
+            return
+
+        if action == "cloud_add_profile":
+            pid = int(data.get("printer_id") or 0)
+            try:
+                res = agent.add_printer_profile(pid)
+            except ProfileError as exc:
+                self.post_message({"type": "toast", "message": str(exc)})
+                return
+            self.post_message({
+                "type": "profile_added", "printer_id": pid, **res,
+                "message": f"Added \"{res['name']}\". Restart OrcaSlicer to see it on the printer list." if res["created"]
+                else f"This printer is already on the printer list as \"{res['name']}\". A new profile appears after a restart of OrcaSlicer.",
+            })
             return
 
         if action == "cloud_printers":
