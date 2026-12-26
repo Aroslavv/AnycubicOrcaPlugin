@@ -1246,7 +1246,7 @@ function renderTelemetry(t) {
   lastTelemetry = t;
   const isCloud = t.connection_mode === 'cloud';
   const pill = el('connPill');
-  pill.textContent = t.connected ? (isCloud ? 'Connected (Cloud)' : 'Connected (LAN)') : (isCloud ? 'Offline (Cloud)' : 'Disconnected');
+  pill.textContent = t.connected ? (isCloud ? (t.live ? 'Connected (Cloud, live)' : 'Connected (Cloud)') : 'Connected (LAN)') : (isCloud ? 'Offline (Cloud)' : 'Disconnected');
   pill.className = 'pill ' + (t.connected ? 'ok' : 'err');
   const titlePart = t.device_name && t.model && t.device_name !== t.model ? `${t.device_name} · ${t.model}` : (t.model || t.device_name || 'Anycubic');
   el('modelMeta').textContent = `${titlePart} (${t.ip || '-'}) ${t.firmware ? '· FW ' + t.firmware : ''}`;
@@ -1278,13 +1278,13 @@ function renderTelemetry(t) {
       const unit = (t.ace_boxes || []).find((b) => b.id === s.box_id);
       const noFeed = s.loaded || s.available === false ? '1' : '';
       const noRetract = unit && unit.loaded_known && !s.loaded ? '1' : '';
-      const title = s.source === 'external' ? 'External' : `ACE ${(s.box_id >= 0 ? s.box_id + 1 : 1)} Slot ${s.box_slot + 1}`;
+      const title = s.source === 'external' ? 'External' : s.source === 'rack' && s.box_id < 0 ? `Holder ${s.box_slot + 1}` : `ACE ${(s.box_id >= 0 ? s.box_id + 1 : 1)} Slot ${s.box_slot + 1}`;
       return `<div class="slot" style="border-top:4px solid ${col} !important;">
         <div class="slot-head"><span class="swatch" style="background-color:${col} !important;"></span><span>${escHtml(title)}</span>${s.loaded ? '<span class="pill ok" style="margin-left:auto;">Loaded</span>' : ''}</div>
         <div class="muted"><b>${escHtml(s.type || '?')}</b> &middot; ${escHtml(s.brand || 'Anycubic')} &middot; <code>${col.toUpperCase()}</code></div>
         ${s.sku ? `<div class="muted">SKU: <code>${escHtml(s.sku)}</code></div>` : ''}
         ${s.profile ? `<div class="muted">Filament: <b>${escHtml(s.profile)}</b></div>` : ''}
-        ${isCloud && s.source === 'external' ? '' : `<div class="row">
+        ${isCloud && s.box_id < 0 ? '' : `<div class="row">
           <button data-req="notprinting" data-lock="${noFeed}" onclick='ctrl("feed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}, type:${jsArg(s.type)}})'>Feed</button>
           <button data-req="notprinting" data-lock="${noRetract}" onclick='ctrl("unfeed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}})'>Retract</button>
         </div>`}
@@ -1381,7 +1381,7 @@ function copySlotReport() {
   const t = lastTelemetry;
   const slots = (t.filaments || []).filter((s) => s.raw).map((s) => ({ ace: s.box_id + 1, slot: s.box_slot + 1, assigned: s.profile || '', reported: s.raw }));
   if (!slots.length) { toast('No ACE slots reported yet.'); return; }
-  copyText(JSON.stringify({ plugin: '@PLUGIN_VERSION@', mode: t.connection_mode === 'cloud' ? 'cloud' : 'lan', model: t.model || '', firmware: t.firmware || '', slots }, null, 2), 'Slot report copied.');
+  copyText(JSON.stringify({ plugin: '@PLUGIN_VERSION@', mode: t.connection_mode === 'cloud' ? (t.live ? 'cloud live' : 'cloud') : 'lan', model: t.model || '', firmware: t.firmware || '', slots }, null, 2), 'Slot report copied.');
 }
 
 function renderCloudPrinters() {

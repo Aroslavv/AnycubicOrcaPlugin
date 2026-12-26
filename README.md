@@ -22,7 +22,7 @@ The `Device` tab now connects to your printer by itself, and you can print from 
    - LAN printer discovery (SSDP `239.255.255.250:1900`, `ST: ac:3dprinter:all` + `:18910/info` probe).
    - LAN connection over HTTP/AES-128-CBC + MQTT-over-TLS (`:9883`), with telemetry translated to OrcaSlicer's `push_status` format (temperatures, progress, layers, fans, light, ACE Pro / Dual-ACE slots, external spool).
    - LAN printing (`POST /gcode_upload` + `print:start`, ACE slot mapping, calibration options).
-   - Anycubic Cloud mode (open-source REST API client for the `EN` and `CN` regions).
+   - Anycubic Cloud mode (open-source REST API client for the `EN` and `CN` regions). In the `EN` region the printer's own reports (temperatures, ACE slots, RFID tags) also arrive live over MQTT (`mqtt-universe.anycubic.com:8883`); without that connection the status is read every 5 seconds.
    - The printer profiles point to the real printer: after the Cloud sign-in (or a LAN connection) OrcaSlicer's Device tab connects by itself, without an access code. With several printers of the same model, choose one in the Workbench; the last used printer is remembered per model. "Add to printer list" creates a separate user profile for a printer, so it can be selected directly in Prepare (after one restart of OrcaSlicer).
 2. **`Anycubic Workbench` tab**: print preview and control, temperatures, fan, light, axis moves, ACE Pro + filament drying and flush volume, calibration, print assist, printer file manager, Cloud printer list, camera.
    Everything on the Dashboard and Motion tabs works over LAN and Cloud, except functions Anycubic Cloud has no command for (Z-offset, air purifier, G-code console, printer storage). Those are hidden while a Cloud printer is active; AI failure detection is the opposite, a Cloud-only setting. Buttons that make no sense in the current state (Start while running, Stop while stopped, motion during a print) are disabled. Over Cloud, X/Y and Z are homed separately, so the Home button in OrcaSlicer's Device tab homes X/Y only. Extrude and Retract over Cloud run the printer's own routine: it heats the nozzle and sets the length itself.
@@ -83,5 +83,8 @@ python -m unittest discover -s tests -v     # tests (some run only on Windows or
   `ANYCUBIC_PROFILES_SRC=<OrcaSlicer>/resources/profiles python build_wheel.py`
   This also applies the corrected filament values from `filament_overrides.json`, saves OrcaSlicer's own versions of those files in `filaments_orca/`, corrects two Kobra S1 processes (`PROCESS_OVERRIDES`) and turns on the plate selection (`MULTI_PLATE_PRINTERS`).
 - Vendored libraries in `anycubic_orca_plugin/_vendor/` (paho-mqtt, pyaes) keep their own licenses in `_vendor/LICENSES/`.
+
+## Credits
+The live Cloud status and the handling of ACE and RFID reports are based on what these projects found out about Anycubic's protocol: [anycubic-plugin](https://github.com/mister-dhruv/anycubic-plugin) (MIT), [OrcaCubic](https://github.com/cathome1/OrcaCubic) (MIT) and [Kobra Control](https://github.com/bloodf/kobracontrol) (GPL-3.0).
 
 License: AGPL-3.0-or-later.

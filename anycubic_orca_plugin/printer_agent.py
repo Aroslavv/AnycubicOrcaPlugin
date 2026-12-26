@@ -394,7 +394,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.2.90"
+    AGENT_VERSION = "2.2.91"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -1590,9 +1590,10 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             if cmd == "ams_filament_setting":
                 ams_id = int(p.get("ams_id", 0))
                 external = ams_id >= 254
+                box_id, slot = (-1, 0) if external else self._slot_of_tray(ams_id * 4 + int(p.get("tray_id", 0)))
                 return self._run_native(dev_id, "set_slot", {
-                    "box_id": -1 if external else ams_id,
-                    "slot": 0 if external else int(p.get("tray_id", 0)),
+                    "box_id": box_id,
+                    "slot": slot,
                     "type": str(p.get("tray_type") or "PLA"),
                     "color": hex_to_rgb(f"#{str(p.get('tray_color') or 'FFFFFF')[:6]}"),
                 })
@@ -1706,7 +1707,15 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             return self._run_native(dev_id, "unfeed", {"box_id": loaded.get("box_id", 0), "slot": loaded.get("box_slot", 0)})
         if not 0 <= idx < 16:
             return -1
-        return self._run_native(dev_id, "feed", {"box_id": idx // 4, "slot": idx % 4})
+        box_id, slot = self._slot_of_tray(idx)
+        return self._run_native(dev_id, "feed", {"box_id": box_id, "slot": slot})
+
+    def _slot_of_tray(self, tray: int) -> Tuple[int, int]:
+        """(box id, slot) of a tray of OrcaSlicer. They differ if the printer has its own spool holder and an ACE."""
+        for f in (self.get_active_telemetry() or {}).get("filaments") or []:
+            if int(f.get("slot", -1)) == tray:
+                return int(f.get("box_id", tray // 4)), int(f.get("box_slot", tray % 4))
+        return tray // 4, tray % 4
 
     def command_ams_refresh_rfid(self, dev_id: str, ams_id: int, slot_id: int, sequence_id: int, lan_mode: bool) -> int:
         session = self._lan_session_of(dev_id)

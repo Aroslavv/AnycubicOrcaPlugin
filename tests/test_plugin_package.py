@@ -17,7 +17,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.2.90-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.2.91-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -135,7 +135,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.2.90", meta)
+            self.assertIn("Version: 2.2.91", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)

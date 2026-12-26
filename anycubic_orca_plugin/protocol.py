@@ -26,6 +26,7 @@ import pyaes  # noqa: E402
 import paho.mqtt.client as mqtt  # noqa: E402
 
 from .cloud import CALIBRATIONS, parse_assist_settings  # noqa: E402
+from .cloud_live import merge_boxes  # noqa: E402
 from .tag_rules import slot_details  # noqa: E402
 
 PRINTER_HTTP_PORT = 18910
@@ -275,6 +276,7 @@ class AnycubicLanSession:
         self.model_id: str = ""
         self.device_id: str = ""
         self.creds: Dict[str, Any] = {}
+        self._raw_boxes: List[Dict[str, Any]] = []
         self.telemetry: Dict[str, Any] = {
             "connected": False,
             "ip": self.ip,
@@ -520,7 +522,10 @@ class AnycubicLanSession:
                     self.telemetry["light_known"] = True
 
             elif topic_type == "multiColorBox" and isinstance(data, dict):
-                self._apply_multi_color_box(data)
+                # Reports about one change (drying, a loaded slot) name only that; the rest stays as it was
+                self._raw_boxes = merge_boxes(self._raw_boxes, data, str(payload.get("action") or ""))
+                if self._raw_boxes or "multi_color_box" in data:
+                    self._apply_multi_color_box({**data, "multi_color_box": self._raw_boxes})
 
             elif topic_type == "extfilbox" and isinstance(data, dict):
                 self._apply_external_spool(data)
@@ -564,7 +569,7 @@ class AnycubicLanSession:
         boxes = []
         drying = []
         ace_boxes = []
-        from .cloud import ace_box_summary
+        from .cloud import _slot_brand, ace_box_summary
 
         has_ace = any(_as_int(b.get("id"), -1) >= 0 for b in box_list if isinstance(b, dict))
         has_rack = any(_as_int(b.get("id"), -1) < 0 and len(b.get("slots") or []) > 1 for b in box_list if isinstance(b, dict))
@@ -596,11 +601,11 @@ class AnycubicLanSession:
                     "type": mat,
                     "color": rgb_to_hex(*rgb),
                     "rgb": rgb,
-                    "brand": str(s.get("brand") or s.get("brand_name") or "Anycubic"),
+                    "brand": _slot_brand(s),
                     "loaded": bool(s.get("loaded")) or idx == loaded_slot or _as_int(s.get("status"), -1) == 5,
                     "available": available,
                     "remain": _as_int(s.get("remain"), 100 if available else 0),
-                    **slot_details(s, mat, rgb_to_hex(*rgb)),
+                    **slot_details(s, mat, rgb_to_hex(*rgb), box_id),
                 })
 
             if source == "ace":
@@ -655,14 +660,14 @@ class AnycubicLanSession:
             else:
                 gcode_state = "IDLE"
 
-            from .cloud import slot_filament
+            from .cloud import ams_position, slot_filament
 
             ams_units = []
             tray_exist_mask = 0
             for box in t.get("material_boxes", []):
                 if box.get("source") in ("external", "external_mcb"):
                     continue
-                bid = max(0, _as_int(box.get("id"), 0))
+                bid = ams_position(box["slots"][0])[0] if box.get("slots") else max(0, _as_int(box.get("id"), 0))
                 trays = []
                 for slot in box.get("slots", []):
                     hex_rgba = slot["color"].lstrip("#").upper() + "FF"

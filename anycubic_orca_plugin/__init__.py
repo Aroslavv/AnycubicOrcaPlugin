@@ -12,7 +12,7 @@ import os
 import tempfile
 from typing import Any, Dict
 
-__version__ = "2.2.90"
+__version__ = "2.2.91"
 
 from .cloud import (
     CAMERA_SNAPSHOT_HOST,
@@ -21,6 +21,7 @@ from .cloud import (
     OAUTH_CALLBACK_PORT,
     browser_launcher_executable,
 )
+from .cloud_live import LIVE_HOST, LIVE_PORT
 from .cloud_login_script import AnycubicCloudLoginScript, HAS_NATIVE_SCRIPT
 from .printer_agent import AnycubicPrinterAgent, get_active_agent
 from .printer_assets import AnycubicPrinterAssets, HAS_NATIVE_PRINTER_ASSET
@@ -72,6 +73,7 @@ try:
                 ],
                 network_socket=[
                     "239.255.255.250:1900",
+                    f"{LIVE_HOST}:{LIVE_PORT}",
                     f"{OAUTH_CALLBACK_HOST}:{OAUTH_CALLBACK_PORT}",
                     f"{CAMERA_SNAPSHOT_HOST}:{CAMERA_SNAPSHOT_PORT}",
                 ],

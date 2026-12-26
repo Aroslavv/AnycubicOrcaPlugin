@@ -1,4 +1,4 @@
-Anycubic OrcaSlicer Plugin 2.2.90 - installation guide (Linux)
+Anycubic OrcaSlicer Plugin 2.2.91 - installation guide (Linux)
 =============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (AppImage or Flatpak), python3.

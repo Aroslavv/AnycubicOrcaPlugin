@@ -84,9 +84,14 @@ def find_rule(slot: Dict[str, Any]) -> Optional[Dict[str, str]]:
     return best
 
 
-def slot_details(raw: Dict[str, Any], material: str, color: str) -> Dict[str, Any]:
-    """Extra telemetry of a slot: its SKU, the assigned profile and the unchanged report of the printer."""
-    sku = _text(raw.get("sku"))
+def slot_details(raw: Dict[str, Any], material: str, color: str, box_id: int = 0) -> Dict[str, Any]:
+    """Extra telemetry of a slot: its SKU, the assigned profile and the unchanged report of the printer.
+
+    edit_status: 0 = read from an RFID tag, 1 = set by hand, 2 = unknown. A slot set by hand can still carry the SKU
+    of an earlier spool. The spool holder of the Kobra X (box -1) never reports 0, not even for a tag.
+    """
+    by_tag = box_id < 0 or str(raw.get("edit_status", 0)) in ("0", "0.0", "None", "")
+    sku = _text(raw.get("sku")) if by_tag else ""
     rule = find_rule({"sku": sku, "type": material, "color": color})
     return {"sku": sku, "profile": rule["profile"] if rule else "", "raw": raw}
 

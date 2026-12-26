@@ -38,8 +38,10 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
+    from .cloud_live import CloudLiveLink, merge_boxes
     from .tag_rules import find_rule, slot_details
 except ImportError:  # run as a script
+    from cloud_live import CloudLiveLink, merge_boxes
     from tag_rules import find_rule, slot_details
 
 
@@ -375,6 +377,7 @@ def extract_cloud_file_id(file_record: Any) -> Any:
 # /work/operation/sendOrder order ids
 ORDER_PAUSE, ORDER_RESUME, ORDER_STOP, ORDER_PRINT_SETTINGS = 2, 3, 4, 6
 ORDER_MOVE_AXIS, ORDER_MOTORS_OFF = 201, 1213
+ORDER_ACE_REPORT = 1206
 ORDER_ACE_DRY, ORDER_ACE_FEED, ORDER_ACE_SET_SLOT, ORDER_ACE_AUTO_FEED = 1207, 1208, 1211, 1212
 ORDER_SET_TEMPERATURE, ORDER_SET_FAN, ORDER_SET_LIGHT, ORDER_SET_AI = 1216, 1221, 1233, 1243
 ORDER_CALIBRATE, ORDER_EXTRUDE = 1259, 1261
@@ -704,6 +707,14 @@ class AnycubicCloudClient:
             return data.get("printers") or data.get("list") or []
         return []
 
+    def get_email(self) -> str:
+        data = self.request("GET", "/user/profile/userInfo")
+        return str(data.get("user_email") or data.get("email") or "").strip() if isinstance(data, dict) else ""
+
+    def request_box_report(self, printer_id: int) -> None:
+        """Ask the printer to report its ACE. The answer comes only over the live connection (cloud_live)."""
+        self._send_project_order(int(printer_id), ORDER_ACE_REPORT, 0, None)
+
     def get_printers_status(self, printer_ids: Optional[List[int]] = None) -> Any:
         """Query live status for one or more bound printers."""
         payload: Dict[str, Any] = {}
@@ -955,12 +966,20 @@ class AnycubicCloudClient:
             raise AnycubicCloudError("Cloud upload succeeded but did not return a file_id")
         if progress_cb:
             progress_cb(97, f"Starting cloud print on printer #{printer_id}...")
-        result = self.start_print(
-            printer_id=int(printer_id),
-            file_id=file_id,
-            ams_box_mapping=ams_box_mapping,
-            task_settings=task_settings,
-        )
+        for attempt in range(3):
+            try:
+                result = self.start_print(
+                    printer_id=int(printer_id),
+                    file_id=file_id,
+                    ams_box_mapping=ams_box_mapping,
+                    task_settings=task_settings,
+                )
+                break
+            except AnycubicCloudError as exc:
+                # The Cloud needs a few seconds before it finds a new file; nothing was started yet
+                if attempt == 2 or "no file found" not in str(exc).lower():
+                    raise
+                time.sleep(3.0)
         if progress_cb:
             progress_cb(100, "Cloud print started")
         return {"uploaded": uploaded, "print_result": result}
@@ -1515,6 +1534,28 @@ def _as_dict(val: Any) -> Dict[str, Any]:
     return {}
 
 
+def _slot_brand(slot: Dict[str, Any]) -> str:
+    brand = _first_str([slot], ("brand", "brand_name"), "Anycubic")
+    return "Generic" if brand.lower() == "public" else brand  # the firmware's word for "no brand"
+
+
+def _holder_slots(box: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Slots of the printer's own spool holder when an ACE is connected as well."""
+    slots = []
+    for i, s in enumerate(box.get("slots") or []):
+        if not isinstance(s, dict):
+            continue
+        idx = max(0, _first_int([s], ("index", "slot_id"), i))
+        mat, col = _first_str([s], ("type", "material_type", "material_name"), "?"), _norm_color_hex(s.get("color"))
+        slots.append({
+            "slot": idx, "box_id": -1, "box_slot": idx, "source": "rack", "type": mat, "color": col, "brand": _slot_brand(s),
+            "loaded": idx == _first_int([box], ("loaded_slot",), -1) or bool(s.get("loaded")),
+            "available": mat not in ("", "?") and _first_int([s], ("status",), 6) not in (0, 4),
+            **slot_details(s, mat, col, -1),
+        })
+    return slots
+
+
 def normalize_cloud_telemetry(
     printer_id: int,
     detail: Dict[str, Any],
@@ -1596,10 +1637,22 @@ def normalize_cloud_telemetry(
     filaments: List[Dict[str, Any]] = []
     drying_status: List[Dict[str, Any]] = []
     ace_boxes: List[Dict[str, Any]] = []
+    # Box -1 is the printer's own spool holder. Next to an ACE its slots come first in the print mapping (0-3) and
+    # the ACE slots follow from 4 on; alone it is used like an ACE.
+    ids = [_first_int([b], ("id", "box_id"), i) for i, b in enumerate(box_list) if isinstance(b, dict)]
+    has_ace = any(i >= 0 for i in ids)
+    has_holder = has_ace and any(
+        isinstance(b, dict) and _first_int([b], ("id", "box_id"), i) < 0 and len(b.get("slots") or []) > 1
+        for i, b in enumerate(box_list)
+    )
     for idx_b, box in enumerate(box_list):
         if not isinstance(box, dict):
             continue
         box_id = _first_int([box], ("id", "box_id"), idx_b)
+        if box_id < 0 and has_ace:
+            if has_holder:
+                filaments.extend(_holder_slots(box))
+            continue  # a single slot is the external spool, reported separately below
         loaded_slot = _first_int([box], ("loaded_slot",), -1)
         ace_boxes.append(ace_box_summary(max(0, box_id), box))
         dry = box.get("drying_status")
@@ -1620,16 +1673,16 @@ def normalize_cloud_telemetry(
                 mat = _first_str([s], ("type", "material_type", "material_name"), "?")
                 col = _norm_color_hex(s.get("color"))
                 filaments.append({
-                    "slot": max(0, box_id) * 4 + max(0, slot_idx),
+                    "slot": (4 if has_holder else 0) + max(0, box_id) * 4 + max(0, slot_idx),
                     "box_id": max(0, box_id),
                     "box_slot": max(0, slot_idx),
                     "source": "ace",
                     "type": mat,
                     "color": col,
-                    "brand": _first_str([s], ("brand", "brand_name"), "Anycubic"),
+                    "brand": _slot_brand(s),
                     "loaded": (slot_idx == loaded_slot) or bool(s.get("loaded")),
                     "available": mat not in ("", "?") and _first_int([s], ("status",), 6) not in (0, 4),
-                    **slot_details(s, mat, col),
+                    **slot_details(s, mat, col, box_id),
                 })
 
     # External spool shelf
@@ -1775,6 +1828,14 @@ def _feature_flag(info: Dict[str, Any], name: str) -> Optional[bool]:
     return None
 
 
+def ams_position(slot: Dict[str, Any]) -> Tuple[int, int]:
+    """(AMS unit, tray) under which OrcaSlicer sees a slot: unit * 4 + tray is its number in the print mapping."""
+    number = slot.get("slot")
+    if number is None or int(number) < 0:
+        return max(0, int(slot.get("box_id", 0))), max(0, int(slot.get("box_slot", 0)))
+    return divmod(int(number), 4)
+
+
 def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
     """Translate normalized Anycubic Cloud telemetry into OrcaSlicer's Bambu push_status JSON."""
     st = str(snap.get("state") or "idle").lower()
@@ -1816,8 +1877,7 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
                 "tag_uid": "0",
             }
             continue
-        bid = max(0, int(f.get("box_id", 0)))
-        slot = max(0, int(f.get("box_slot", 0)))
+        bid, slot = ams_position(f)
         if f.get("available", True) and mat_type not in ("", "?"):
             tray_exist_mask |= 1 << (bid * 4 + slot)
         by_box.setdefault(bid, []).append({
@@ -1944,6 +2004,12 @@ class AnycubicCloudSession:
         # Outside a print the Cloud API does not report target temperatures, so the ones sent from here are kept
         self._reported_targets: Dict[str, float] = {}
         self._sent_targets: Dict[str, Dict[str, Any]] = {}
+        self._live: Optional[CloudLiveLink] = None
+        self._live_boxes: List[Dict[str, Any]] = []
+        self._live_temps: Dict[str, Tuple[float, float]] = {}  # telemetry name -> (value, time)
+        self._detail: Dict[str, Any] = {}
+        self._boxes_asked = 0.0
+        self._refresh_due = False
 
     def _remember_targets(self, command: str, p: Dict[str, Any]) -> None:
         if command == "preheat":
@@ -1993,17 +2059,116 @@ class AnycubicCloudSession:
         self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
+        with self._lock:
+            self._stop.set()
+            live = self._live
+        if live is not None:
+            live.stop()
+
+    # --- Live reports (cloud_live). REST stays the base: without the live connection everything works as before ---
+
+    def _start_live(self, detail: Dict[str, Any]) -> None:
+        info = _as_dict(detail.get("info"))
+        sources = [info, _as_dict(detail.get("printer_status")), _as_dict(info.get("base"))]
+        key, machine_type = _first_str(sources, ("key",), ""), _first_str(sources, ("machine_type", "model_id"), "")
+        with self._lock:
+            if self._live is not None or self._stop.is_set() or self.client.region != "en" or not key or not machine_type:
+                return
+            self._live = CloudLiveLink(self.client.token, self.client.get_email, machine_type, key,
+                                       self._on_live_report, self._on_live_change, cloud_log)
+            self._live.start()
+
+    def _on_live_change(self, connected: bool) -> None:
+        cloud_log(f"Live status of printer #{self.printer_id}: {'on' if connected else 'off'}")
+        with self._lock:
+            self._live_boxes, self._live_temps, self._boxes_asked = [], {}, 0.0
+        self._update_from_live()
+        if connected:
+            threading.Thread(target=self._ask_for_boxes, daemon=True).start()
+
+    def _ask_for_boxes(self, delay: float = 0.0, force: bool = False) -> None:
+        """The Cloud's own copy of the ACE slots can be old, so the printer is asked itself."""
+        if delay > 0 and self._stop.wait(delay):
+            return
+        now = time.monotonic()
+        with self._lock:
+            live = self._live is not None and self._live.connected
+            if not live or not self._telemetry.get("has_multi_color_box") or (not force and now - self._boxes_asked < 60 and self._boxes_asked):
+                return
+            self._boxes_asked = now
+        try:
+            self.client.request_box_report(self.printer_id)
+        except AnycubicCloudError as exc:
+            cloud_log(f"The printer was not asked for its ACE slots: {exc}")
+
+    def _on_live_report(self, kind: str, payload: Dict[str, Any]) -> None:
+        data = _as_dict(payload.get("data"))
+        failed = str(payload.get("state") or "").lower() in ("failed", "fail", "error")
+        if kind == "multiColorBox":
+            if failed:
+                return
+            with self._lock:
+                old = self._live_boxes
+                if not old:
+                    raw = self._detail.get("multi_color_box")
+                    raw = raw.get("multi_color_box") if isinstance(raw, dict) else raw
+                    old = [b for b in raw if isinstance(b, dict)] if isinstance(raw, list) else []
+                self._live_boxes = merge_boxes(old, data, str(payload.get("action") or ""))
+            self._update_from_live()
+        elif kind == "tempature":
+            now = time.monotonic()
+            with self._lock:
+                for name, key in (("nozzle_temp", "curr_nozzle_temp"), ("bed_temp", "curr_hotbed_temp"),
+                                  ("target_nozzle_temp", "target_nozzle_temp"), ("target_bed_temp", "target_hotbed_temp")):
+                    if data.get(key) not in (None, ""):
+                        self._live_temps[name] = (float(data[key]), now)
+            self._update_from_live()
+        elif kind in ("print", "info", "status", "lastWill", "extfilbox", "light", "fan"):
+            # What the report means depends on the running job, so the complete state is read once
+            with self._lock:
+                if self._refresh_due:
+                    return
+                self._refresh_due = True
+
+            def _refresh() -> None:
+                self._stop.wait(1.0)
+                with self._lock:
+                    self._refresh_due = False
+                if not self._stop.is_set():
+                    self.refresh_async()
+
+            threading.Thread(target=_refresh, daemon=True).start()
+
+    def _update_from_live(self) -> None:
+        with self._lock:
+            detail = self._detail
+            if not detail or self._stop.is_set():
+                return
+            snap = self._store(detail)
+        if self.on_telemetry_cb:
+            self.on_telemetry_cb(dict(snap))
+
+    def _store(self, detail: Dict[str, Any]) -> Dict[str, Any]:
+        """Combine the REST state with newer live reports. Called with the lock held."""
+        live = self._live is not None and self._live.connected
+        if live and self._live_boxes:
+            detail = {**detail, "multi_color_box": self._live_boxes}
+        snap = normalize_cloud_telemetry(self.printer_id, detail, fallback_name=self.printer_name)
+        snap["live"] = live
+        now = time.monotonic()
+        snap.update({name: value for name, (value, at) in self._live_temps.items() if now - at < 30})
+        self._reported_targets = {h: float(snap.get(f"target_{h}_temp") or 0.0) for h in MAX_TARGET_TEMP}
+        self._apply_sent_targets(snap)
+        self._telemetry = snap
+        return snap
 
     def poll_once(self) -> Dict[str, Any]:
         detail = self.client.get_printer_detail(self.printer_id)
-        snap = normalize_cloud_telemetry(self.printer_id, detail, fallback_name=self.printer_name)
         with self._lock:
             if self._stop.is_set():  # the user switched printers while this request was in flight
-                return snap
-            self._reported_targets = {h: float(snap.get(f"target_{h}_temp") or 0.0) for h in MAX_TARGET_TEMP}
-            self._apply_sent_targets(snap)
-            self._telemetry = snap
+                return normalize_cloud_telemetry(self.printer_id, detail, fallback_name=self.printer_name)
+            self._detail = detail
+            snap = self._store(detail)
         if not self._connected_notified:
             self._connected_notified = True
             if self.on_connect_cb:
@@ -2039,6 +2204,8 @@ class AnycubicCloudSession:
             try:
                 self.poll_once()
                 failures = 0
+                self._start_live(self._detail)
+                self._ask_for_boxes()
             except Exception as exc:
                 failures += 1
                 cloud_log(f"Cloud poll error (printer #{self.printer_id}): {exc}")
@@ -2062,6 +2229,8 @@ class AnycubicCloudSession:
         self.client.control(self.printer_id, command, params)
         self._remember_targets(command, params or {})
         self.refresh_async(delay=1.5)
+        if command in ("feed", "unfeed", "set_slot", "set_dry", "auto_feed"):
+            threading.Thread(target=self._ask_for_boxes, args=(2.0, True), daemon=True).start()
 
 
 def _cli() -> int:
