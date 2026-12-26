@@ -57,7 +57,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$PluginVersion = "2.2.91"
+$PluginVersion = "2.2.92"
 $PluginPrefix  = "anycubic_orca_plugin-"
 # For releases that change the meaning or format of a saved setting: set this to that release (e.g. "2.1.0")
 # and leave it there. Settings saved by older versions are then reset. New settings alone do not need it.

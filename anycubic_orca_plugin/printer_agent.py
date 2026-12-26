@@ -5,12 +5,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.server
-import io
 import json
 import re
 import threading
 import time
-import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -59,7 +57,6 @@ from . import tag_rules
 from .camera_player import CAMERA_PLAYER_HTML
 from .cloud import (
     CLOUD_COMMANDS,
-    add_paint_info,
     assist_option,
     valid_calibrations,
     FAN_FIELDS,
@@ -77,6 +74,7 @@ from .cloud import (
     open_url_in_browser,
 )
 from .printer_profiles import add_printer_profile
+from .print_file import add_paint_info, missing_slots, plate_gcode, used_filaments
 from .protocol import (
     cloud_address,
     cloud_id_of,
@@ -274,33 +272,10 @@ def extract_printable_gcode(path: Path, project_name: str = "", plate_index: int
             stem = stem[: -len(suffix)]
     stem = stem.strip("._ ") or "print"
 
-    is_zip = path.suffix.lower() == ".3mf" or raw[:2] == b"PK"
-    if is_zip:
-        try:
-            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-                names = zf.namelist()
-                target_entry = ""
-                if int(plate_index or 0) > 0:
-                    cand = f"Metadata/plate_{int(plate_index)}.gcode"
-                    if cand in names:
-                        target_entry = cand
-                if not target_entry:
-                    for n in names:
-                        low = n.lower()
-                        if low.startswith("metadata/plate_") and low.endswith(".gcode"):
-                            target_entry = n
-                            break
-                if not target_entry:
-                    for n in names:
-                        if n.lower().endswith(".gcode"):
-                            target_entry = n
-                            break
-                if target_entry:
-                    gcode_bytes = zf.read(target_entry)
-                    if gcode_bytes:
-                        return f"{stem}.gcode", gcode_bytes
-        except zipfile.BadZipFile:
-            pass
+    if path.suffix.lower() == ".3mf" or raw[:2] == b"PK":
+        gcode_bytes = plate_gcode(raw, plate_index)
+        if gcode_bytes:
+            return f"{stem}.gcode", gcode_bytes
 
     if path.suffix.lower() == ".gcode":
         return f"{stem}.gcode", raw
@@ -394,7 +369,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.2.91"
+    AGENT_VERSION = "2.2.92"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -404,6 +379,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         self._selected_cloud_printer_id: int = 0
         self._selected_cloud_printer_name: str = ""
         self._cloud_user_name: str = ""
+        self._cloud_account_token: str = ""  # renews the Cloud session without the browser
+        self._renew_lock = threading.Lock()
         self._custom_camera_url: str = ""
         self._default_vibration_comp: bool = False
         self._default_ai_detect: bool = False
@@ -471,6 +448,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             "last_printer_ip": "",
             "cloud_region": "en",
             "cloud_token": "",
+            "cloud_account_token": "",
             "cloud_user_name": "",
             "cloud_printer_id": 0,
             "cloud_printer_name": "",
@@ -505,6 +483,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             self._selected_cloud_printer_id = pid
             self._selected_cloud_printer_name = pname
             self._cloud_user_name = uname
+            self._cloud_account_token = str(cfg.get("cloud_account_token") or "").strip()
             self._custom_camera_url = cam_url
             by_model = cfg.get("cloud_printer_by_model")
             self._printer_by_model = {str(k): v for k, v in by_model.items() if isinstance(v, int)} if isinstance(by_model, dict) else {}
@@ -525,12 +504,13 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         client.on_expired_change = _changed
         return client
 
-    def configure_cloud(self, token: str, region: str = "en", user_name: str = "") -> Dict[str, Any]:
+    def configure_cloud(self, token: str, region: str = "en", user_name: str = "", account_token: str = "") -> Dict[str, Any]:
         token = (token or "").strip()
         region = "cn" if str(region).strip().lower() == "cn" else "en"
         uname = str(user_name or "").strip()
         cfg = self._read_config()
         cfg["cloud_token"] = token
+        cfg["cloud_account_token"] = account_token if token else ""
         cfg["cloud_region"] = region
         cfg["cloud_user_name"] = uname if token else ""
         if not token:
@@ -540,6 +520,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         with self._lock:
             self._cloud_client = self._new_cloud_client(token, region)
             self._cloud_user_name = uname if token else ""
+            self._cloud_account_token = account_token if token else ""
             if not token:
                 self._selected_cloud_printer_id = 0
                 self._selected_cloud_printer_name = ""
@@ -552,7 +533,49 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         reg = "cn" if str(region).strip().lower() == "cn" else "en"
         client = AnycubicCloudClient(token="", region=reg)
         res = client.exchange_oauth_code(code_or_url)
-        return self.configure_cloud(res["token"], region=reg, user_name=res.get("user_name", ""))
+        return self.configure_cloud(res["token"], region=reg, user_name=res.get("user_name", ""),
+                                    account_token=res.get("account_token", ""))
+
+    def renew_cloud_session(self) -> Dict[str, Any]:
+        """Sign in again with the saved account token, without the browser. The Cloud may then end the session of
+        another program (Anycubic Slicer Next), so this runs only when the user asks for it or starts a print."""
+        with self._renew_lock:
+            with self._lock:
+                client, account, user = self._cloud_client, self._cloud_account_token, self._cloud_user_name
+            if client is None or not client.expired:
+                return self.get_cloud_state()  # renewed meanwhile
+            if not account:
+                raise AnycubicCloudError("Your Anycubic Cloud session has ended. Sign in again in the Workbench.")
+            try:
+                res = AnycubicCloudClient(token="", region=client.region).login_with_access_token(account)
+            except AnycubicCloudError as exc:
+                hint = "" if exc.code is None else " Sign in again with the browser."
+                raise AnycubicCloudError(f"The Cloud session could not be renewed: {exc}.{hint}", exc.code, exc.status) from exc
+            state = self.configure_cloud(res["token"], region=client.region, user_name=res.get("user_name") or user, account_token=account)
+        csess = self.get_cloud_session()
+        if csess is not None:
+            self.connect_cloud_printer(csess.printer_id, csess.printer_name)
+        return state
+
+    def cloud_client_for_print(self) -> Optional[AnycubicCloudClient]:
+        """The Cloud client with a session that works now; renews it if another program has taken it over."""
+        client = self.get_cloud_client()
+        if client is not None and self._cloud_account_token:
+            if not client.expired:
+                try:
+                    client.list_printers()
+                except AnycubicCloudError:
+                    pass  # only a lost session matters here; any other problem shows up in the print itself
+            if client.expired:
+                self.renew_cloud_session()
+                client = self.get_cloud_client()
+        return client
+
+    def print_filaments(self, client: AnycubicCloudClient, printer_id: int) -> List[Dict[str, Any]]:
+        """ACE and holder slots of a Cloud printer, from the running status or read now."""
+        csess = self._cloud_session_of(str(printer_id))
+        found = csess.public_telemetry().get("filaments") if csess is not None else None
+        return found or self._fetch_cloud_snapshot(client, printer_id).get("filaments") or []
 
     def cancel_browser_oauth_login(self) -> None:
         with self._lock:
@@ -1008,6 +1031,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             return {
                 "configured": client is not None,
                 "expired": client is not None and client.expired,
+                "can_reconnect": bool(self._cloud_account_token),
                 "region": client.region if client is not None else "en",
                 "user_name": self._cloud_user_name,
                 "printer_id": self._selected_cloud_printer_id,
@@ -1509,6 +1533,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             ok = session.delete_file(str(p.get("filename", "")), str(p.get("source", "local")))
         elif cmd == "print_file":
             ok = session.start_local_print_task(str(p.get("filename", "")), source=str(p.get("source", "local")))
+            if ok:
+                return session.confirm_print_start()
         elif cmd == "extrude":
             dist = abs(float(p.get("dist", 15.0))) * (-1 if str(p.get("dir", "extrude")) == "retract" else 1)
             return session.run_gcode_snippet(f"M83\nG1 E{dist:.1f} F{max(60, int(p.get('speed', 150)))}\n")
@@ -1835,7 +1861,16 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         if session is None:
             return -4020
 
-        content = add_paint_info(path.read_bytes())
+        raw = path.read_bytes()
+        used = used_filaments(raw) if start_after else []
+        ams_mapping = build_anycubic_ams_mapping_from_params(params, session.public_telemetry().get("filaments")) if start_after else []
+        problem = missing_slots(used, ams_mapping, session.public_telemetry().get("filaments"))
+        if problem:
+            cloud_log(problem)
+            if update_fn:
+                update_fn(7, -4020, problem)
+            return -4020
+        content = add_paint_info(raw)
         remote_name = sanitize_filename(project_name or path.name)
         if not (remote_name.lower().endswith(".gcode") or remote_name.lower().endswith(".3mf")):
             remote_name += path.suffix or ".gcode.3mf"
@@ -1864,7 +1899,6 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         if start_after:
             if update_fn:
                 update_fn(3, 100, "Starting print on Anycubic printer...")
-            ams_mapping = build_anycubic_ams_mapping_from_params(params, session.public_telemetry().get("filaments"))
             use_ams = bool(getattr(params, "task_use_ams", bool(ams_mapping)))
             pdef = self.get_print_defaults()
             started = session.start_local_print_task(
@@ -1881,6 +1915,12 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             if not started:
                 if update_fn:
                     update_fn(7, -4020, "Failed to publish print:start over MQTT")
+                return -4020
+            started, reason = session.confirm_print_start()
+            if not started:
+                cloud_log(f"LAN print failed: {reason}")
+                if update_fn:
+                    update_fn(7, -4020, reason)
                 return -4020
 
         if update_fn:
@@ -1914,8 +1954,11 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             flow_calibration=bool(getattr(params, "task_flow_cali", False)),
             timelapse=bool(getattr(params, "task_record_timelapse", False)),
         )
+        reason = "Failed"
+        if ok:
+            ok, reason = session.confirm_print_start()
         if update_fn:
-            update_fn(6 if ok else 7, 100 if ok else -4020, "Started" if ok else "Failed")
+            update_fn(6 if ok else 7, 100 if ok else -4020, "Started" if ok else reason)
         return 0 if ok else -4020
 
     def start_print(self, params: Any, update_fn: Any, cancel_fn: Any, wait_fn: Any) -> int:
@@ -1951,6 +1994,17 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                     update_fn(7, -5010, "No Anycubic Cloud printer selected")
                 return -5010
 
+            client = self.cloud_client_for_print() or client
+            try:
+                filaments = self.print_filaments(client, printer_id)
+            except (AnycubicCloudError, OSError) as exc:
+                filaments = None
+                cloud_log(f"Cloud filaments of printer #{printer_id} unavailable: {exc}")
+            ams_mapping = build_anycubic_ams_mapping_from_params(params, filaments)
+            problem = missing_slots(used_filaments(gcode_bytes), ams_mapping, filaments)
+            if problem:
+                raise AnycubicCloudError(problem)
+
             def _on_prog(pct: int, msg: str) -> None:
                 if update_fn:
                     # Use stage 4 (PrintingStageRecord -> "Sending print configuration") so OrcaSlicer's
@@ -1960,7 +2014,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             cloud_log(f"Cloud print job: printer=#{printer_id} source={path.name!r} plate={plate_idx} -> {remote_name!r} ({len(gcode_bytes)} bytes)")
             if update_fn:
                 update_fn(4, 10, f"Uploading {remote_name} to Anycubic Cloud...")
-            uploaded = client.upload_bytes(remote_name, gcode_bytes, progress_cb=_on_prog)
+            uploaded = client.upload_bytes(remote_name, gcode_bytes, progress_cb=_on_prog, temporary=True)
             if cancel_fn and cancel_fn():
                 return -18
             if update_fn:
@@ -1970,14 +2024,6 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 if update_fn:
                     update_fn(7, -5010, "Cloud upload did not return a file_id")
                 return -5010
-            csess = self._cloud_session_of(str(printer_id))
-            filaments = csess.public_telemetry().get("filaments") if csess is not None else None
-            if not filaments:
-                try:
-                    filaments = self._fetch_cloud_snapshot(client, printer_id).get("filaments")
-                except (AnycubicCloudError, OSError) as exc:
-                    cloud_log(f"Cloud filaments of printer #{printer_id} unavailable: {exc}")
-            ams_mapping = build_anycubic_ams_mapping_from_params(params, filaments)
             pdef = self.get_print_defaults()
             task_settings = {
                 "auto_leveling": bool(getattr(params, "task_bed_leveling", True)),
@@ -1987,7 +2033,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 "ai_detect": pdef["ai_detect"],
             }
             cloud_log(f"Cloud sendFile: printer=#{printer_id} file_id={file_id} ams_mapping={ams_mapping} settings={task_settings}")
-            client.start_print(
+            client.start_new_file(
                 printer_id=printer_id,
                 file_id=file_id,
                 ams_box_mapping=ams_mapping,

@@ -6,7 +6,8 @@ import base64
 import json
 import threading
 import time
-from typing import Any, Dict, Optional
+import uuid
+from typing import Any, Callable, Dict, List
 
 try:
     from orca.pages import PagesPluginCapabilityBase
@@ -24,8 +25,10 @@ from .cloud import (
     build_oauth_login_url,
     clear_cloud_logs,
     get_cloud_logs,
+    orca_filament,
     remove_cloud_log_listener,
 )
+from .print_file import mapping_for, suggest_slots, usable_slots, used_filaments
 from .printer_agent import get_active_agent
 from .printer_profiles import ProfileError
 from .protocol import discover_printers_ssdp
@@ -589,7 +592,8 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           <button id="cloudCancelLoginBtn" style="display:none;" onclick="cancelBrowserCloudLogin()">Cancel</button>
           <button id="cloudLogoutBtn" class="danger" hidden onclick="send('cloud_logout')" style="margin-left:auto;">Sign Out</button>
         </div>
-        <div id="cloudExpiredNote" class="stat" style="font-size:12px;" hidden>Your Anycubic Cloud session has expired, for example because you signed in on another computer. Sign in again to continue.</div>
+        <div id="cloudExpiredNote" class="stat" style="font-size:12px;" hidden>Your Anycubic Cloud session has ended, for example because another program (such as Anycubic Slicer Next) signed in to the same account.
+          <span id="cloudReconnectRow"><button id="cloudReconnectBtn" class="primary" onclick="reconnectCloud()">Reconnect</button> <span class="muted">This can sign the other program out.</span></span></div>
         <div id="cloudOauthBanner" class="stat" style="display:none; font-size:12px;"></div>
 
         <details id="cloudLoginHelp" class="divider">
@@ -640,6 +644,17 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           </div>
           <div id="cloudUploadProgWrap" class="prog-wrap" style="display:none;"><div id="cloudUploadProgBar" class="prog-bar"></div></div>
           <div id="cloudUploadStatus" class="muted"></div>
+        </div>
+      </section>
+
+      <!-- ACE slots of a Cloud print -->
+      <section id="slotForm" class="card" hidden>
+        <h2><span>Choose Filament Slots</span></h2>
+        <div id="slotFormInfo" class="muted"></div>
+        <div id="slotRows" style="display:flex; flex-direction:column; gap:6px;"></div>
+        <div class="row">
+          <button id="slotStartBtn" class="primary" onclick="confirmSlots()">Start Print</button>
+          <button onclick="cancelSlots()">Cancel</button>
         </div>
       </section>
 
@@ -1050,11 +1065,66 @@ async function startCloudUpload(startAfter) {
     toast(`Cloud upload error: ${err}`);
   }
 }
-function cloudPrintExisting(fileId, fileName) {
+// --- ACE slots of a Cloud print: the plugin asks, the print starts only after the choice ---
+let slotJob = null;
+function askSlots(msg) {
+  slotJob = msg;
+  el('slotFormInfo').textContent = msg.known
+    ? `${msg.filename}: choose a slot for every filament of this file.`
+    : `${msg.filename}: Anycubic Cloud does not say which filaments this file uses. Choose a slot for every filament number the file uses; a filament left out can print with the wrong color.`;
+  const none = msg.known ? (msg.filaments.length === 1 ? 'External spool' : 'Choose a slot') : 'Not used';
+  el('slotRows').innerHTML = msg.filaments.map((f) => `<div class="row">
+      ${f.color ? `<span class="swatch" style="background-color:${escHtml(f.color)} !important;"></span>` : ''}
+      <span style="min-width:120px;">Filament ${Number(f.paint_index) + 1}${f.material_type ? ` (${escHtml(f.material_type)})` : ''}</span>
+      <select data-paint="${Number(f.paint_index)}" onchange="refreshSlotForm()">
+        <option value="-1">${none}</option>
+        ${msg.slots.map((s) => `<option value="${Number(s.slot)}"${s.slot === f.slot ? ' selected' : ''}>${escHtml(s.label)}: ${escHtml(s.type)} ${escHtml(s.color)}</option>`).join('')}
+      </select>
+      <span class="swatch" data-chosen="${Number(f.paint_index)}"></span>
+      <span class="muted" data-note="${Number(f.paint_index)}"></span>
+    </div>`).join('');
+  el('slotForm').hidden = false;
+  refreshSlotForm();
+  el('slotForm').scrollIntoView({ block: 'center' });
+}
+function chosenSlots() {
+  return Object.fromEntries([...document.querySelectorAll('#slotRows select')].map((s) => [s.dataset.paint, Number(s.value)]));
+}
+function refreshSlotForm() {
+  if (!slotJob) return;
+  const chosen = chosenSlots();
+  slotJob.filaments.forEach((f) => {
+    const slot = slotJob.slots.find((s) => s.slot === chosen[f.paint_index]);
+    document.querySelector(`[data-chosen="${f.paint_index}"]`).style.cssText = slot ? `background-color:${slot.color} !important` : 'visibility:hidden';
+    document.querySelector(`[data-note="${f.paint_index}"]`).textContent = slot && f.kind && slot.kind !== f.kind ? 'Different material!' : '';
+  });
+  const values = Object.values(chosen);
+  el('slotStartBtn').disabled = slotJob.known ? values.length > 1 && values.includes(-1) : !values.some((v) => v >= 0);
+}
+function closeSlots() {
+  slotJob = null;
+  el('slotForm').hidden = true;
+}
+function confirmSlots() {
+  if (!slotJob) return;
+  send('cloud_slots_chosen', { job: slotJob.job, slots: chosenSlots() });
+  closeSlots();
+}
+function cancelSlots() {
+  if (!slotJob) return;
+  send('cloud_slots_cancel', { job: slotJob.job });
+  closeSlots();
+}
+function reconnectCloud() {
+  el('cloudReconnectBtn').disabled = true;
+  send('cloud_reconnect');
+}
+function cloudPrintExisting(fileId, fileName, gcodeId) {
   if (!selectedCloudPrinterId) { toast('Select a Cloud printer first.'); return; }
   send('cloud_print_file', {
     printer_id: selectedCloudPrinterId,
     file_id: fileId,
+    gcode_id: gcodeId,
     filename: fileName,
     task_settings: getCloudTaskSettings(),
   });
@@ -1295,7 +1365,11 @@ function renderTelemetry(t) {
 
   const dry = t.drying_status || [];
   el('dryStatus').textContent = dry.length
-    ? dry.map((d) => `ACE ${d.box_id + 1}: ${d.status ? 'DRYING ' + d.target_temp + '°C (' + d.remain_time + 'm left)' : 'Idle'}`).join(' | ')
+    ? dry.map((d) => {
+        const unit = (t.ace_boxes || []).find((b) => b.id === d.box_id) || {};
+        const now = [unit.temp ? `${Math.round(unit.temp)}°C` : '', unit.humidity ? `humidity ${Math.round(unit.humidity)}%` : ''].filter(Boolean).join(', ');
+        return `ACE ${d.box_id + 1}: ${d.status ? 'DRYING ' + d.target_temp + '°C (' + d.remain_time + 'm left)' : 'Idle'}${now ? ` (${now})` : ''}`;
+      }).join(' | ')
     : '';
 
   const files = (t.files && t.files[filesSource]) || [];
@@ -1459,8 +1533,10 @@ function handleMessage(msg) {
     const pill = el('cloudPill');
     const dot = el('cloudTabDot');
     el('cloudExpiredNote').hidden = !msg.expired;
+    el('cloudReconnectRow').hidden = !msg.can_reconnect;
+    el('cloudReconnectBtn').disabled = false;
     if (msg.expired) {
-      pill.textContent = 'Session expired - sign in again';
+      pill.textContent = msg.can_reconnect ? 'Session ended' : 'Session ended - sign in again';
       pill.className = 'pill err';
       dot.textContent = 'EXPIRED';
       dot.className = 'pill err';
@@ -1499,11 +1575,13 @@ function handleMessage(msg) {
           const fname = String(f.name || f.filename || f.old_filename || `File #${fid}`);
           return `<div class="file-item">
             <span>${escHtml(fname)}</span>
-            <button class="primary" data-req="cloudprint" onclick='cloudPrintExisting(${jsArg(fid)}, ${jsArg(fname)})'>Print</button>
+            <button class="primary" data-req="cloudprint" onclick='cloudPrintExisting(${jsArg(fid)}, ${jsArg(fname)}, ${jsArg(Number(f.gcode_id) || 0)})'>Print</button>
           </div>`;
         }).join('')
       : '<div class="muted">No cloud files found.</div>';
     refreshControls();
+  } else if (msg.type === 'choose_slots') {
+    askSlots(msg);
   } else if (msg.type === 'cloud_logs') {
     const lines = msg.lines || [];
     el('cloudLogBox').textContent = lines.length ? lines.join('\n') : 'No Cloud events logged yet.';
@@ -1563,6 +1641,7 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
         self._listener_attached = False
         self._upload_lock = threading.Lock()
         self._cloud_uploads: Dict[str, Dict[str, Any]] = {}
+        self._waiting_prints: Dict[str, Dict[str, Any]] = {}  # Cloud prints for which the page asks for ACE slots
 
     def get_name(self) -> str:
         return "Anycubic Workbench"
@@ -1597,6 +1676,7 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
         remove_cloud_log_listener(self._on_cloud_log_line)
         with self._upload_lock:
             self._cloud_uploads.clear()
+            self._waiting_prints.clear()
         agent = get_active_agent()
         if agent and self._listener_attached:
             agent.remove_page_listener(self._on_agent_event)
@@ -1619,6 +1699,63 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             self.post_message(event)
         except Exception:
             pass
+
+    def _print_with_slots(self, agent: Any, client: Any, printer_id: int, filename: str, used: List[Dict[str, Any]],
+                          start: Callable[[List[Dict[str, Any]]], None], cancelled: Callable[[], None]) -> None:
+        """start(mapping) at once if the printer has no filled slots, otherwise after the user has chosen them.
+        used = the filaments of the file; empty = not known."""
+        slots = usable_slots(agent.print_filaments(client, printer_id))
+        if not slots:
+            start([])
+            return
+        suggested = suggest_slots(used, slots, lambda name: orca_filament(name)[0].upper())
+        ask = used or [{"paint_index": i, "material_type": "", "paint_color": None} for i in range(max(4, len(slots)))]
+        job = uuid.uuid4().hex
+        with self._upload_lock:
+            replaced = list(self._waiting_prints.values())  # only the last question is on the screen
+            self._waiting_prints.clear()
+            self._waiting_prints[job] = {"start": start, "cancelled": cancelled, "ask": ask, "slots": slots, "known": bool(used)}
+        for old in replaced:
+            old["cancelled"]()
+        self.post_message({
+            "type": "choose_slots", "job": job, "filename": filename, "known": bool(used),
+            "filaments": [{
+                "paint_index": f["paint_index"], "material_type": f["material_type"],
+                "kind": orca_filament(f["material_type"])[0].upper() if f["material_type"] else "",
+                "color": "#%02X%02X%02X" % tuple(f["paint_color"]) if f["paint_color"] else "",
+                "slot": suggested.get(f["paint_index"], -1),
+            } for f in ask],
+            "slots": [{
+                "slot": int(s["slot"]), "type": str(s.get("type") or ""), "color": str(s.get("color") or ""),
+                "kind": orca_filament(str(s.get("type") or ""))[0].upper(),
+                "label": f"Holder {int(s['box_slot']) + 1}" if int(s.get("box_id", 0)) < 0
+                else f"ACE {int(s['box_id']) + 1} Slot {int(s['box_slot']) + 1}",
+            } for s in slots],
+        })
+
+    def _slots_answered(self, data: Dict[str, Any], start: bool) -> None:
+        with self._upload_lock:
+            job = self._waiting_prints.pop(str(data.get("job") or ""), None)
+        if job is None:
+            if start:
+                self.post_message({"type": "toast", "message": "This print is no longer waiting. Start it again."})
+            return
+        if not start:
+            job["cancelled"]()
+            return
+        raw = data.get("slots") if isinstance(data.get("slots"), dict) else {}
+        chosen = {int(paint): int(slot) for paint, slot in raw.items() if int(slot) >= 0}
+        used = job["ask"] if job["known"] else [f for f in job["ask"] if f["paint_index"] in chosen]
+        try:
+            # A single filament without a slot is the external spool
+            mapping = [] if job["known"] and len(used) == 1 and not chosen else mapping_for(used, job["slots"], chosen)
+            if not mapping and not job["known"]:
+                raise ValueError("Choose at least one slot.")
+        except ValueError as exc:
+            job["cancelled"]()
+            self.post_message({"type": "toast", "message": str(exc)})
+            return
+        threading.Thread(target=job["start"], args=(mapping,), daemon=True).start()
 
     def on_message(self, data: Any) -> None:
         self._attach_listener()
@@ -1757,6 +1894,27 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             self.post_message({"type": "oauth_status", "waiting": False, "message": "Browser sign-in cancelled."})
             return
 
+        if action == "cloud_reconnect":
+            def _reconnect() -> None:
+                try:
+                    state = agent.renew_cloud_session()
+                    message = "Connected to Anycubic Cloud again."
+                    client = agent.get_cloud_client()
+                    if client is not None:
+                        printers = client.list_printers()
+                        agent.update_cached_cloud_printers(printers)
+                        self.post_message({"type": "cloud_printers", "printers": printers})
+                except Exception as exc:
+                    state, message = agent.get_cloud_state(), str(exc)
+                self.post_message({"type": "cloud_state", **state})
+                self.post_message({"type": "toast", "message": message})
+            threading.Thread(target=_reconnect, daemon=True).start()
+            return
+
+        if action in ("cloud_slots_chosen", "cloud_slots_cancel"):
+            self._slots_answered(data, start=action == "cloud_slots_chosen")
+            return
+
         if action == "cloud_logout":
             res = agent.logout_cloud()
             self.post_message({"type": "cloud_state", **res})
@@ -1828,10 +1986,18 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             if pid <= 0 or file_id is None or str(file_id).strip() == "":
                 self.post_message({"type": "toast", "message": "Select a Cloud printer and valid Cloud file."})
                 return
+            gcode_id = int(data.get("gcode_id") or 0)
+            def _start(mapping: List[Dict[str, Any]]) -> None:
+                try:
+                    now = agent.cloud_client_for_print() or client
+                    now.start_print(printer_id=pid, file_id=file_id, ams_box_mapping=mapping, task_settings=task_settings)
+                    self.post_message({"type": "toast", "message": f"Started Cloud print: {fname}"})
+                except Exception as exc:
+                    self.post_message({"type": "toast", "message": f"Cloud print error: {exc}"})
             def _start_existing() -> None:
                 try:
-                    client.start_print(printer_id=pid, file_id=file_id, task_settings=task_settings)
-                    self.post_message({"type": "toast", "message": f"Started Cloud print: {fname}"})
+                    now = agent.cloud_client_for_print() or client
+                    self._print_with_slots(agent, now, pid, fname, now.get_file_filaments(gcode_id), _start, lambda: None)
                 except Exception as exc:
                     self.post_message({"type": "toast", "message": f"Cloud print error: {exc}"})
             threading.Thread(target=_start_existing, daemon=True).start()
@@ -1911,43 +2077,36 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             filename = str(entry["filename"])
             task_settings = data.get("task_settings") if isinstance(data.get("task_settings"), dict) else {}
 
+            def _prog(pct: int, msg_text: str) -> None:
+                scaled = 35 + int(pct * 0.65)
+                self.post_message({"type": "cloud_upload_progress", "pct": min(99, scaled), "message": msg_text, "done": False})
+
+            def _done(message: str, error: str = "", pct: int = 0) -> None:
+                self.post_message({"type": "cloud_upload_progress", "pct": pct, "done": True, "message": message,
+                                   **({"error": error} if error else {})})
+
+            def _upload_and_print(mapping: List[Dict[str, Any]]) -> None:
+                try:
+                    res = (agent.cloud_client_for_print() or client).upload_and_print_bytes(
+                        printer_id=pid, filename=filename, content=content, ams_box_mapping=mapping,
+                        task_settings=task_settings, progress_cb=_prog,
+                    )
+                    fid = (res.get("uploaded") or {}).get("file_id")
+                    _done(f"Cloud print started: {filename} (file #{fid}) on printer #{pid}", pct=100)
+                except Exception as exc:
+                    _done(f"Cloud upload failed: {exc}", str(exc) or type(exc).__name__)
+
             def _do_cloud_upload() -> None:
-                def _prog(pct: int, msg_text: str) -> None:
-                    scaled = 35 + int(pct * 0.65)
-                    self.post_message({"type": "cloud_upload_progress", "pct": min(99, scaled), "message": msg_text, "done": False})
                 try:
                     if start_after:
-                        res = client.upload_and_print_bytes(
-                            printer_id=pid,
-                            filename=filename,
-                            content=content,
-                            task_settings=task_settings,
-                            progress_cb=_prog,
-                        )
-                        fid = (res.get("uploaded") or {}).get("file_id")
-                        self.post_message({
-                            "type": "cloud_upload_progress",
-                            "pct": 100,
-                            "done": True,
-                            "message": f"Cloud print started: {filename} (file #{fid}) on printer #{pid}",
-                        })
+                        now = agent.cloud_client_for_print() or client
+                        self._print_with_slots(agent, now, pid, filename, used_filaments(content), _upload_and_print,
+                                               lambda: _done("Print cancelled."))
                     else:
                         res = client.upload_bytes(filename=filename, content=content, progress_cb=_prog)
-                        fid = res.get("file_id")
-                        self.post_message({
-                            "type": "cloud_upload_progress",
-                            "pct": 100,
-                            "done": True,
-                            "message": f"Uploaded to Anycubic Cloud: {filename} (file #{fid})",
-                        })
+                        _done(f"Uploaded to Anycubic Cloud: {filename} (file #{res.get('file_id')})", pct=100)
                 except Exception as exc:
-                    self.post_message({
-                        "type": "cloud_upload_progress",
-                        "pct": 0,
-                        "done": True,
-                        "error": str(exc),
-                        "message": f"Cloud upload failed: {exc}",
-                    })
+                    _done(f"Cloud upload failed: {exc}", str(exc) or type(exc).__name__)
 
             threading.Thread(target=_do_cloud_upload, daemon=True).start()
             return
@@ -2026,7 +2185,7 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
                 self.post_message({"type": "toast", "message": f"{COMMAND_LABELS.get(cmd, cmd)}: sent" if ok else err})
 
             # LAN commands are instant MQTT publishes (kept in click order); uploads and Cloud requests may take seconds
-            if agent.get_session() is not None and cmd not in ("gcode", "extrude"):
+            if agent.get_session() is not None and cmd not in ("gcode", "extrude", "print_file"):
                 _run_command()
             else:
                 threading.Thread(target=_run_command, daemon=True).start()

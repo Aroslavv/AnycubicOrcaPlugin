@@ -17,7 +17,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.2.91-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.2.92-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -135,7 +135,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.2.91", meta)
+            self.assertIn("Version: 2.2.92", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -680,6 +680,9 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
                 return _FakeHttpResponse(b"", status=200)
             if url.endswith("/v2/profile/newUploadFile"):
                 return _FakeHttpResponse(json.dumps({"code": 1, "data": {"id": 7788}}).encode("utf-8"))
+            if url.endswith("/v2/cloud_storage/unlockStorageSpace"):
+                self.assertEqual(json.loads(body), {"id": 55, "is_delete_cos": 0})
+                return _FakeHttpResponse(b'{"code": 1, "data": null}')
             if url.endswith("/v3/printer/sendFile"):
                 payload = json.loads(body.decode("utf-8"))
                 self.assertEqual(payload["printer_ids"], [12345])
@@ -692,7 +695,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
 
         client = AnycubicCloudClient(token="tok-123", region="en")
         progress_events = []
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        with mock.patch("anycubic_orca_plugin.web.http_open", side_effect=fake_urlopen):
             res = client.upload_and_print_bytes(
                 printer_id=12345,
                 filename="benchy.gcode",
@@ -703,7 +706,8 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
 
         self.assertEqual(res["uploaded"]["file_id"], 7788)
         self.assertEqual(res["print_result"], {"task_id": 42})
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(json.loads(calls[0][2])["is_temp_file"], 1)
         self.assertEqual(progress_events[-1][0], 100)
 
     def test_workbench_chunked_cloud_upload_and_selection(self):
@@ -736,7 +740,8 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
                 return {"uploaded": {"file_id": 9001}, "print_result": {"ok": True}}
 
             client = agent.get_cloud_client()
-            with mock.patch.object(client, "upload_and_print_bytes", side_effect=fake_upload_and_print):
+            with mock.patch.object(client, "upload_and_print_bytes", side_effect=fake_upload_and_print), \
+                 mock.patch.object(agent, "print_filaments", return_value=[]):
                 page.on_message({"action": "cloud_upload_begin", "upload_id": "u1", "filename": "cube.gcode", "size": len(raw_bytes), "total_chunks": 2})
                 page.on_message({"action": "cloud_upload_chunk", "upload_id": "u1", "index": 0, "b64": base64.b64encode(c0).decode("ascii")})
                 page.on_message({"action": "cloud_upload_chunk", "upload_id": "u1", "index": 1, "b64": base64.b64encode(c1).decode("ascii")})
@@ -796,7 +801,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
         page = AnycubicWorkbenchPage()
         page.on_load()
         try:
-            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with mock.patch("anycubic_orca_plugin.web.http_open", side_effect=fake_urlopen):
                 state = agent.login_cloud_oauth("acnext://login?code=CODE_987&state=abc", region="en")
             self.assertTrue(state["configured"])
             self.assertEqual(state["user_name"], "KobraMaker")
@@ -852,7 +857,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
             raise AssertionError(f"Unexpected URL: {url}")
 
         try:
-            with mock.patch("urllib.request.urlopen", side_effect=fake_cloud_urlopen):
+            with mock.patch("anycubic_orca_plugin.web.http_open", side_effect=fake_cloud_urlopen):
                 started = agent.start_browser_oauth_login(
                     region="en",
                     on_status=lambda ev: events.append(ev),
@@ -1094,7 +1099,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
             raise AssertionError(f"Unexpected URL: {url}")
 
         client = AnycubicCloudClient(token="tok-123", region="en")
-        with mock.patch("urllib.request.urlopen", side_effect=fake_fallback):
+        with mock.patch("anycubic_orca_plugin.web.http_open", side_effect=fake_fallback):
             res = client.start_print(100001, 200002, ams_box_mapping=mapped)
         self.assertEqual(res, {"task_id": 77})
         self.assertEqual(len(seen_urls), 2)
@@ -1155,7 +1160,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
             raise AssertionError(f"Unexpected URL: {url}")
 
         client = AnycubicCloudClient(token="tok-cam", region="en")
-        with mock.patch("urllib.request.urlopen", side_effect=fake_cam_api):
+        with mock.patch("anycubic_orca_plugin.web.http_open", side_effect=fake_cam_api):
             creds = client.get_camera_credentials(100001)
         self.assertEqual(creds["provider"], "aws_kvs")
         self.assertEqual(creds["channel_name"], "ac_kvs_channel_abc123")
@@ -1233,7 +1238,7 @@ class TestCloudUploadAndWorkbenchFlow(unittest.TestCase):
                     dev_ip="cloud.anycubic.com",
                     dev_id="100001",
                 )
-                with mock.patch.object(agent.get_cloud_client(), "upload_bytes", side_effect=lambda fn, b, progress_cb=None: (progress_cb and progress_cb(50, "half"), {"file_id": 123})[1]), \
+                with mock.patch.object(agent.get_cloud_client(), "upload_bytes", side_effect=lambda fn, b, progress_cb=None, temporary=False: (progress_cb and progress_cb(50, "half"), {"file_id": 123})[1]), \
                      mock.patch.object(agent.get_cloud_client(), "start_print", return_value={"task_id": 9}):
                     rc = agent.start_print(pp, lambda st, cd, msg: stages.append((st, cd, msg)), None, None)
                     self.assertEqual(rc, 0)
@@ -1327,7 +1332,7 @@ class TestCloudControl(unittest.TestCase):
             self.assertFalse(AnycubicPrinterAgent._run_lan_command(session, "ai_detect", {"status": 1})[0])
 
         box = {"id": 0, "auto_feed": 1, "loaded_slot": -1, "slots": [{"index": 0, "type": "PLA"}]}
-        want = [{"id": 0, "auto_feed": True, "loaded_known": True}]
+        want = [{"id": 0, "auto_feed": True, "loaded_known": True, "humidity": None, "temp": None}]
         session.apply_mqtt_report("multiColorBox", {"data": {"multi_color_box": [box]}})
         self.assertEqual(session.public_telemetry()["ace_boxes"], want)
         self.assertEqual(normalize_cloud_telemetry(1, {"info": self.IDLE, "multi_color_box": [box]})["ace_boxes"], want)
@@ -1696,7 +1701,7 @@ class TestCloudControl(unittest.TestCase):
 
         agent, states, answer = AnycubicPrinterAgent(), [], {"code": 1, "data": []}
         agent.add_page_listener(lambda m: states.append(m["expired"]) if m.get("type") == "cloud_state" else None)
-        with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(json.dumps(answer).encode())):
+        with mock.patch("anycubic_orca_plugin.web.http_open", side_effect=lambda *a, **k: io.BytesIO(json.dumps(answer).encode())):
             agent.configure_cloud("tok", "en")
             agent.get_cloud_client().list_printers()
             self.assertFalse(agent.get_cloud_state()["expired"])

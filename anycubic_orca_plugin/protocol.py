@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import queue
 import random
 import socket
 import ssl
@@ -25,6 +26,7 @@ if _VENDOR_DIR not in sys.path:
 import pyaes  # noqa: E402
 import paho.mqtt.client as mqtt  # noqa: E402
 
+from . import web  # noqa: E402
 from .cloud import CALIBRATIONS, parse_assist_settings  # noqa: E402
 from .cloud_live import merge_boxes  # noqa: E402
 from .tag_rules import slot_details  # noqa: E402
@@ -145,7 +147,7 @@ def probe_printer_info(ip: str, timeout: float = 3.0) -> Dict[str, Any]:
         f"http://{ip}:{PRINTER_HTTP_PORT}/info",
         headers={"User-Agent": CLIENT_USER_AGENT},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with web.http_open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="ignore"))
 
 
@@ -171,7 +173,7 @@ def fetch_lan_credentials(ip: str, timeout: float = 4.0) -> Tuple[Dict[str, Any]
         headers={"Content-Length": "0", "User-Agent": CLIENT_USER_AGENT},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with web.http_open(req, timeout=timeout) as resp:
         res = json.loads(resp.read().decode("utf-8", errors="ignore"))
 
     data = res.get("data") or {}
@@ -255,6 +257,13 @@ def discover_printers_ssdp(timeout: float = 2.5) -> List[Dict[str, Any]]:
     return printers
 
 
+# States a printer reports only for a print it really runs ("checking" and "printing" also come before a refusal)
+_PREPARING = frozenset({
+    "preheating", "heating", "hotbed_heating", "nozzle_heating", "auto_leveling", "leveling", "frequency_sweeping",
+    "nozzle_purging", "nozzle_wiping", "feeding", "unfeeding",
+})
+
+
 class AnycubicLanSession:
     """Thread-safe LAN MQTT + HTTP session for a single Anycubic printer."""
 
@@ -277,6 +286,7 @@ class AnycubicLanSession:
         self.device_id: str = ""
         self.creds: Dict[str, Any] = {}
         self._raw_boxes: List[Dict[str, Any]] = []
+        self._start_reports: Optional["queue.SimpleQueue[Dict[str, Any]]"] = None  # answers to the last print order
         self.telemetry: Dict[str, Any] = {
             "connected": False,
             "ip": self.ip,
@@ -467,6 +477,11 @@ class AnycubicLanSession:
                     self.telemetry["calibrations"] = {name: None for name in CALIBRATIONS}
             return
 
+        if topic_type == "print":
+            waiting = self._start_reports
+            if waiting is not None:
+                waiting.put(payload)
+
         with self._lock:
             if (code not in (0, 200) or state_str in ("failed", "abnormal")) and msg_str:
                 self.telemetry["last_error"] = msg_str
@@ -604,7 +619,7 @@ class AnycubicLanSession:
                     "brand": _slot_brand(s),
                     "loaded": bool(s.get("loaded")) or idx == loaded_slot or _as_int(s.get("status"), -1) == 5,
                     "available": available,
-                    "remain": _as_int(s.get("remain"), 100 if available else 0),
+                    "remain": _as_int(s.get("remain"), 0) or -1,  # 0 also means "not measured"
                     **slot_details(s, mat, rgb_to_hex(*rgb), box_id),
                 })
 
@@ -660,7 +675,9 @@ class AnycubicLanSession:
             else:
                 gcode_state = "IDLE"
 
-            from .cloud import ams_position, slot_filament
+            from .cloud import ams_position, ams_unit, slot_filament
+
+            ace = {b["id"]: b for b in t.get("ace_boxes") or []}
 
             ams_units = []
             tray_exist_mask = 0
@@ -689,15 +706,10 @@ class AnycubicLanSession:
                         "bed_temp": bed_t,
                         "nozzle_temp_min": "190",
                         "nozzle_temp_max": "250",
-                        "remain": slot.get("remain", 100),
+                        "remain": slot.get("remain", -1),
                         "tag_uid": "0",
                     })
-                ams_units.append({
-                    "id": str(bid),
-                    "humidity": "3",
-                    "temp": "25.0",
-                    "tray": trays,
-                })
+                ams_units.append(ams_unit(bid, trays, ace.get(box.get("id"))))
 
             mc_stage = {
                 "RUNNING": 1,
@@ -768,7 +780,7 @@ class AnycubicLanSession:
                     "bed_temp": "75" if "PETG" in ext_mat.upper() else "60",
                     "nozzle_temp_min": "190",
                     "nozzle_temp_max": "250",
-                    "remain": 100,
+                    "remain": -1,
                     "tag_uid": "0",
                 }
 
@@ -954,7 +966,7 @@ class AnycubicLanSession:
         if progress_cb:
             progress_cb(15)
         req = urllib.request.Request(upload_url, data=body, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with web.http_open(req, timeout=120) as resp:
             resp_text = resp.read().decode("utf-8", errors="ignore")
         if progress_cb:
             progress_cb(100)
@@ -1004,7 +1016,41 @@ class AnycubicLanSession:
                 "model_objects_skip_parts": [],
             },
         }
+        self._start_reports = queue.SimpleQueue()
         return self.publish("print", "start", data, scope="slicer")
+
+    def confirm_print_start(self, timeout: float = 6.0, watch: float = 2.5) -> Tuple[bool, str]:
+        """(started, reason) after start_local_print_task(). The printer can end a print it has just accepted, e.g.
+        when it does not find the file, so its reports are watched for a moment."""
+        waiting = self._start_reports
+        if waiting is None:
+            return True, ""
+        end, answered = time.monotonic() + timeout, False
+        try:
+            while True:
+                try:
+                    report = waiting.get(timeout=max(0.0, end - time.monotonic()))
+                except queue.Empty:
+                    break
+                state, code = str(report.get("state") or "").lower(), _as_int(report.get("code"), 200)
+                action = str(report.get("action") or "")
+                if action not in ("start", "stop"):
+                    continue
+                if state in ("failed", "stoped", "stopped") or (action == "start" and code not in (0, 200)):
+                    if code in (0, 200, 10601) and state != "failed":
+                        return False, "The print was stopped on the printer."
+                    return False, f"The printer refused the print (code {code}): {report.get('msg') or 'no reason given'}"
+                if action == "start" and state in _PREPARING:
+                    return True, ""
+                if not answered:
+                    answered, end = True, time.monotonic() + watch
+        finally:
+            self._start_reports = None
+        if not answered:
+            from .cloud import cloud_log
+
+            cloud_log(f"LAN print on {self.ip}: the printer did not confirm the start within {timeout:.0f} s")
+        return True, ""
 
     def run_gcode_snippet(self, gcode_text: str) -> Tuple[bool, str]:
         ts = int(time.time())
@@ -1032,4 +1078,5 @@ class AnycubicLanSession:
             use_ams=False,
             auto_leveling=False,
         )
+        self._start_reports = None  # nobody waits for the answer to a short command
         return started, fname

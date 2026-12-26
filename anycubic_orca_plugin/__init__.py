@@ -12,11 +12,12 @@ import os
 import tempfile
 from typing import Any, Dict
 
-__version__ = "2.2.91"
+__version__ = "2.2.92"
 
 from .cloud import (
     CAMERA_SNAPSHOT_HOST,
     CAMERA_SNAPSHOT_PORT,
+    CLOUD_STORAGE_HOSTS,
     OAUTH_CALLBACK_HOST,
     OAUTH_CALLBACK_PORT,
     browser_launcher_executable,
@@ -68,8 +69,7 @@ try:
                     "https://cloud-universe.anycubic.com",
                     "https://cloud-platform.anycubicloud.com",
                     "https://uc.makeronline.com",
-                    "https://workbentch.s3.us-east-2.amazonaws.com",
-                    "https://anycubic-1307326732.cos.ap-guangzhou.myqcloud.com",
+                    *CLOUD_STORAGE_HOSTS,
                 ],
                 network_socket=[
                     "239.255.255.250:1900",

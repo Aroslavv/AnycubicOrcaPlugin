@@ -38,10 +38,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
+    from . import web
     from .cloud_live import CloudLiveLink, merge_boxes
+    from .print_file import add_paint_info, filaments_from_info
     from .tag_rules import find_rule, slot_details
 except ImportError:  # run as a script
+    import web
     from cloud_live import CloudLiveLink, merge_boxes
+    from print_file import add_paint_info, filaments_from_info
     from tag_rules import find_rule, slot_details
 
 
@@ -446,47 +450,6 @@ ACTIVE_JOB_STATES = frozenset({"printing", "paused", "heating", "downloading", "
 AUTH_EXPIRED_CODE = 10001
 
 
-def add_paint_info(content: bytes) -> bytes:
-    """Write the filaments a G-code really uses into it, as Anycubic Slicer Next does.
-
-    OrcaSlicer lists every filament of the project. Without paint_info a print repeated on the printer's
-    screen can show the first listed material instead of the used one. Moves and temperatures are not touched.
-    """
-    header_end = content.find(b"; HEADER_BLOCK_END")
-    if header_end < 0 or b"\n; paint_info = " in content:
-        return content
-
-    def setting(name: bytes) -> str:
-        start = content.rfind(b"\n; " + name + b" = ")
-        if start < 0:
-            return ""
-        end = content.find(b"\n", start + 1)
-        line = content[start + 1:end if end >= 0 else len(content)]
-        return line.split(b" = ", 1)[1].decode("utf-8", errors="replace").strip()
-
-    types = [t.strip().strip('"') for t in setting(b"filament_type").split(";")]
-    colors = setting(b"filament_colour").split(";")
-    paint = []
-    try:
-        for index, used in enumerate(setting(b"filament used [mm]").split(",")):
-            if float(used or 0) <= 0:
-                continue
-            color = colors[index].strip().lstrip("#")
-            paint.append({
-                "material_type": types[index],
-                "paint_color": [int(color[i:i + 2], 16) for i in (0, 2, 4)],
-                "paint_index": index,
-            })
-    except (IndexError, ValueError):
-        return content
-    if not paint:
-        return content
-    nl = b"\r\n" if b"\r\n" in content[:header_end] else b"\n"
-    line = b"; paint_info = " + json.dumps(paint, separators=(",", ":")).encode("utf-8") + nl
-    tail = nl + b"; ams_info = begin" + nl + line + b"; ams_info = end" + nl
-    return content[:header_end] + line + content[header_end:] + tail
-
-
 class AnycubicCloudError(RuntimeError):
     """Raised when an Anycubic Cloud API call fails."""
 
@@ -590,7 +553,7 @@ class AnycubicCloudClient:
             method=method_upper,
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with web.http_open(req, timeout=self.timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 status = getattr(resp, "status", 200)
         except urllib.error.HTTPError as exc:
@@ -675,7 +638,7 @@ class AnycubicCloudClient:
             or data.get("user_nickname")
             or ""
         ).strip()
-        return {"token": token, "user_name": display_name, "user": user, "raw": data}
+        return {"token": token, "user_name": display_name, "user": user, "raw": data, "account_token": at}
 
     def exchange_oauth_code(self, code_or_url: str, pc_id: Optional[str] = None) -> Dict[str, Any]:
         """Complete OAuth login from acnext://login#access_token=... OR acnext://login?code=..."""
@@ -746,6 +709,17 @@ class AnycubicCloudClient:
         if isinstance(data, dict):
             return data.get("list") or data.get("files") or data.get("rows") or []
         return []
+
+    def get_file_filaments(self, gcode_id: int) -> List[Dict[str, Any]]:
+        """The filaments a Cloud file uses; empty if the Cloud does not name them."""
+        if int(gcode_id or 0) <= 0:
+            return []
+        try:
+            return filaments_from_info(self.request("POST", "/work/gcode/infoFdm", payload={"id": int(gcode_id)}))
+        except AnycubicCloudError as exc:
+            if exc.code == AUTH_EXPIRED_CODE:
+                raise
+            return []
 
     def get_project_info(self, project_id: int) -> Any:
         """Fetch detailed project telemetry (including live target nozzle/bed temperatures in settings)."""
@@ -843,17 +817,18 @@ class AnycubicCloudClient:
 
     # --- File upload & remote print ---
 
-    def lock_storage_space(self, filename: str, filesize: int) -> Dict[str, Any]:
-        """Reserve cloud storage space and obtain a pre-signed upload target."""
+    def lock_storage_space(self, filename: str, filesize: int, temporary: bool = False) -> Dict[str, Any]:
+        """Reserve cloud storage space and obtain a pre-signed upload target. A temporary file is only for one print
+        and does not fill the user's storage."""
         data = self.request(
             "POST",
             "/v2/cloud_storage/lockStorageSpace",
-            payload={"name": filename, "size": int(filesize), "is_temp_file": 0},
+            payload={"name": filename, "size": int(filesize), "is_temp_file": 1 if temporary else 0},
         )
         return data if isinstance(data, dict) else {}
 
     def unlock_storage_space(self, lock_id: Any, is_delete_cos: bool = True) -> Any:
-        """Release a previously reserved cloud storage lock."""
+        """Release a storage lock. is_delete_cos also deletes what was uploaded, so it is only for a failed upload."""
         return self.request(
             "POST",
             "/v2/cloud_storage/unlockStorageSpace",
@@ -865,6 +840,7 @@ class AnycubicCloudClient:
         filename: str,
         content: bytes,
         progress_cb: Optional[Callable[[int, str], None]] = None,
+        temporary: bool = False,
     ) -> Dict[str, Any]:
         """Upload raw .gcode or .gcode.3mf bytes to Anycubic Cloud storage and register the file."""
         clean_name = Path(filename or "print.gcode").name
@@ -876,7 +852,7 @@ class AnycubicCloudClient:
 
         if progress_cb:
             progress_cb(10, "Reserving Anycubic Cloud storage...")
-        lock_info = self.lock_storage_space(clean_name, filesize)
+        lock_info = self.lock_storage_space(clean_name, filesize, temporary)
         lock_id = lock_info.get("id")
         presign_url = lock_info.get("preSignUrl") or lock_info.get("url")
         if not presign_url:
@@ -884,50 +860,24 @@ class AnycubicCloudClient:
 
         if progress_cb:
             progress_cb(30, f"Uploading {clean_name} ({filesize // 1024} KB) to cloud storage...")
+        file_id = None
         try:
-            put_req = urllib.request.Request(
-                presign_url,
-                data=content,
-                headers={
-                    "Content-Type": "application/octet-stream",
-                    "Content-Length": str(filesize),
-                    "User-Agent": DEFAULT_USER_AGENT,
-                },
-                method="PUT",
-            )
-            with urllib.request.urlopen(put_req, timeout=max(self.timeout, 120.0)) as resp:
-                if getattr(resp, "status", 200) not in (200, 201, 204):
-                    raise AnycubicCloudError(f"Cloud storage PUT failed with status {resp.status}")
-        except PermissionError as exc:
+            self._put_file(presign_url, content)
+            if progress_cb:
+                progress_cb(80, "Registering uploaded file in Anycubic Cloud...")
+            registered = self.request("POST", "/v2/profile/newUploadFile", payload={
+                "user_lock_space_id": lock_id,
+                "name": clean_name,
+                "size": filesize,
+                "md5": file_md5,
+            })
+            file_id = extract_cloud_file_id(registered)
+        finally:
             if lock_id is not None:
                 try:
-                    self.unlock_storage_space(lock_id, is_delete_cos=True)
-                except Exception:
-                    pass
-            host = urllib.parse.urlparse(presign_url).netloc or presign_url
-            raise AnycubicCloudError(
-                f"OrcaSlicer blocked upload to cloud storage host ({host}). Approve the permission dialog and retry."
-            ) from exc
-        except Exception as exc:
-            if lock_id is not None:
-                try:
-                    self.unlock_storage_space(lock_id, is_delete_cos=True)
-                except Exception:
-                    pass
-            if isinstance(exc, AnycubicCloudError):
-                raise
-            raise AnycubicCloudError(f"Cloud storage upload failed: {exc}") from exc
-
-        if progress_cb:
-            progress_cb(80, "Registering uploaded file in Anycubic Cloud...")
-        reg_payload = {
-            "user_lock_space_id": lock_id,
-            "name": clean_name,
-            "size": filesize,
-            "md5": file_md5,
-        }
-        registered = self.request("POST", "/v2/profile/newUploadFile", payload=reg_payload)
-        file_id = extract_cloud_file_id(registered)
+                    self.unlock_storage_space(lock_id, is_delete_cos=file_id is None)
+                except Exception as exc:
+                    cloud_log(f"Cloud storage lock {lock_id} was not released: {exc}")
         if progress_cb:
             progress_cb(95, "Cloud upload complete")
         return {
@@ -938,6 +888,31 @@ class AnycubicCloudClient:
             "file_id": file_id,
             "file_record": registered,
         }
+
+    def _put_file(self, url: str, content: bytes) -> None:
+        req = urllib.request.Request(
+            url,
+            data=content,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(content)),
+                "User-Agent": DEFAULT_USER_AGENT,
+            },
+            method="PUT",
+        )
+        try:
+            with web.http_open(req, timeout=max(self.timeout, 120.0)) as resp:
+                if getattr(resp, "status", 200) not in (200, 201, 204):
+                    raise AnycubicCloudError(f"Cloud storage PUT failed with status {resp.status}")
+        except PermissionError as exc:
+            host = urllib.parse.urlparse(url).netloc or url
+            raise AnycubicCloudError(
+                f"OrcaSlicer blocked upload to cloud storage host ({host}). Approve the permission dialog and retry."
+            ) from exc
+        except AnycubicCloudError:
+            raise
+        except Exception as exc:
+            raise AnycubicCloudError(f"Cloud storage upload failed: {exc}") from exc
 
     def upload_file(
         self,
@@ -960,29 +935,28 @@ class AnycubicCloudClient:
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> Dict[str, Any]:
         """Upload bytes to Anycubic Cloud and immediately start printing on printer_id."""
-        uploaded = self.upload_bytes(filename, content, progress_cb=progress_cb)
+        uploaded = self.upload_bytes(filename, content, progress_cb=progress_cb, temporary=True)
         file_id = uploaded.get("file_id")
         if file_id is None:
             raise AnycubicCloudError("Cloud upload succeeded but did not return a file_id")
         if progress_cb:
             progress_cb(97, f"Starting cloud print on printer #{printer_id}...")
-        for attempt in range(3):
-            try:
-                result = self.start_print(
-                    printer_id=int(printer_id),
-                    file_id=file_id,
-                    ams_box_mapping=ams_box_mapping,
-                    task_settings=task_settings,
-                )
-                break
-            except AnycubicCloudError as exc:
-                # The Cloud needs a few seconds before it finds a new file; nothing was started yet
-                if attempt == 2 or "no file found" not in str(exc).lower():
-                    raise
-                time.sleep(3.0)
+        result = self.start_new_file(
+            printer_id=int(printer_id), file_id=file_id, ams_box_mapping=ams_box_mapping, task_settings=task_settings,
+        )
         if progress_cb:
             progress_cb(100, "Cloud print started")
         return {"uploaded": uploaded, "print_result": result}
+
+    def start_new_file(self, **job: Any) -> Any:
+        """start_print() for a file uploaded just now: the Cloud needs a few seconds before it finds it."""
+        for attempt in range(3):
+            try:
+                return self.start_print(**job)
+            except AnycubicCloudError as exc:
+                if attempt == 2 or "no file found" not in str(exc).lower():  # nothing was started yet
+                    raise
+                time.sleep(3.0)
 
     def start_print(
         self,
@@ -1031,6 +1005,8 @@ class AnycubicCloudClient:
         try:
             return self.request("POST", "/v3/printer/sendFile", payload=v3_payload)
         except AnycubicCloudError as first_exc:
+            if first_exc.code == AUTH_EXPIRED_CODE or (first_exc.code is None and first_exc.status is None):
+                raise  # without an answer the print may have started, a second order could start it twice
             cloud_log(f"/v3/printer/sendFile failed ({first_exc}); retrying via /work/operation/sendOrder")
             order_payload = {
                 "printer_id": pid,
@@ -1354,7 +1330,27 @@ def ace_box_summary(box_id: int, box: Dict[str, Any]) -> Dict[str, Any]:
         "id": box_id,
         "auto_feed": None if auto_feed is None else _first_int([box], ("auto_feed",), 0) != 0,
         "loaded_known": box.get("loaded_slot") is not None,
+        "humidity": _reading(box, ("humidity", "current_humidity", "cur_humidity")),
+        "temp": _reading(box, ("temp", "current_temp", "cur_temp")),
     }
+
+
+def _reading(box: Dict[str, Any], keys: tuple[str, ...]) -> Optional[float]:
+    """A sensor value of an ACE unit; None = not reported. 0 is what a unit without the sensor reports."""
+    value = _first_num([box], keys) or _first_num([_as_dict(box.get("drying_status"))], tuple(k for k in keys if k != "temp"))
+    return value if value > 0 else None
+
+
+def ams_unit(unit: int, trays: List[Dict[str, Any]], box: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """An ACE as OrcaSlicer's AMS. box = ace_box_summary(). OrcaSlicer hides humidity level 0 (= unknown); its levels
+    go from 1 (wet) to 5 (dry), in steps of 20 %."""
+    humidity, temp = (box or {}).get("humidity"), (box or {}).get("temp")
+    out = {"id": str(unit), "humidity": "0" if humidity is None else str(max(1, 5 - int(humidity // 20))), "tray": trays}
+    if humidity is not None:
+        out["humidity_raw"] = str(int(round(humidity)))
+    if temp is not None:
+        out["temp"] = f"{temp:.1f}"
+    return out
 
 
 def _project_id(proj: Dict[str, Any]) -> int:
@@ -1853,6 +1849,8 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
 
     # Group ACE slots into AMS units of 4 trays
     by_box: Dict[int, List[Dict[str, Any]]] = {}
+    box_of_unit: Dict[int, int] = {}
+    ace = {b["id"]: b for b in snap.get("ace_boxes") or []}
     tray_exist_mask = 0
     ext_tray: Optional[Dict[str, Any]] = None
     for f in snap.get("filaments") or []:
@@ -1873,11 +1871,12 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
                 "bed_temp": bed_t,
                 "nozzle_temp_min": "190",
                 "nozzle_temp_max": "250",
-                "remain": 100,
+                "remain": -1,
                 "tag_uid": "0",
             }
             continue
         bid, slot = ams_position(f)
+        box_of_unit[bid] = int(f.get("box_id", bid))
         if f.get("available", True) and mat_type not in ("", "?"):
             tray_exist_mask |= 1 << (bid * 4 + slot)
         by_box.setdefault(bid, []).append({
@@ -1892,13 +1891,13 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
             "bed_temp": bed_t,
             "nozzle_temp_min": "190",
             "nozzle_temp_max": "250",
-            "remain": 100,
+            "remain": -1,
             "tag_uid": "0",
         })
 
     ams_units = []
     for bid in sorted(by_box.keys()):
-        ams_units.append({"id": str(bid), "humidity": "3", "temp": "25.0", "tray": by_box[bid]})
+        ams_units.append(ams_unit(bid, by_box[bid], ace.get(box_of_unit[bid])))
 
     nozzle_dia = _norm_nozzle_diameter(snap.get("nozzle_diameter"), default="0.4")
     remain_min = max(0, int(snap.get("remain_time") or 0) // 60)
@@ -2215,8 +2214,19 @@ class AnycubicCloudSession:
                 # One lost request is normal; an expired sign-in or a lasting outage must not look connected
                 if failures == 3 or (failures == 1 and getattr(exc, "code", None) == AUTH_EXPIRED_CODE):
                     self._mark_unreachable(str(exc))
-            # An expired sign-in stays expired until the user signs in again: only check now and then
-            self._stop.wait(60.0 if self.client.expired else self.poll_interval)
+            self._stop.wait(self.poll_interval)
+            if self.client.expired:
+                self._pause_until_signed_in()
+
+    def _pause_until_signed_in(self) -> None:
+        """Another program may have taken the session over: ask nothing until the user acts (Reconnect, Refresh)."""
+        with self._lock:
+            live, self._live = self._live, None
+        if live is not None:
+            live.stop()
+        cloud_log(f"Printer #{self.printer_id}: the Cloud session has ended, waiting for the user")
+        while self.client.expired and not self._stop.wait(2.0):
+            pass
 
     def public_telemetry(self) -> Dict[str, Any]:
         with self._lock:

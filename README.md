@@ -23,6 +23,8 @@ The `Device` tab now connects to your printer by itself, and you can print from 
    - LAN connection over HTTP/AES-128-CBC + MQTT-over-TLS (`:9883`), with telemetry translated to OrcaSlicer's `push_status` format (temperatures, progress, layers, fans, light, ACE Pro / Dual-ACE slots, external spool).
    - LAN printing (`POST /gcode_upload` + `print:start`, ACE slot mapping, calibration options).
    - Anycubic Cloud mode (open-source REST API client for the `EN` and `CN` regions). In the `EN` region the printer's own reports (temperatures, ACE slots, RFID tags) also arrive live over MQTT (`mqtt-universe.anycubic.com:8883`); without that connection the status is read every 5 seconds.
+   - Before a print starts, every filament used in the file must have an ACE slot; otherwise the print is refused and the message names the filament. Over LAN the plugin also waits for the printer to accept the print. Files printed over the Cloud are temporary and do not fill the Cloud storage; "Send" and "Upload Only" keep them.
+   - The flush volumes set in OrcaSlicer are written into the G-code in the form Anycubic Slicer Next uses (`project_info`).
    - The printer profiles point to the real printer: after the Cloud sign-in (or a LAN connection) OrcaSlicer's Device tab connects by itself, without an access code. With several printers of the same model, choose one in the Workbench; the last used printer is remembered per model. "Add to printer list" creates a separate user profile for a printer, so it can be selected directly in Prepare (after one restart of OrcaSlicer).
 2. **`Anycubic Workbench` tab**: print preview and control, temperatures, fan, light, axis moves, ACE Pro + filament drying and flush volume, calibration, print assist, printer file manager, Cloud printer list, camera.
    Everything on the Dashboard and Motion tabs works over LAN and Cloud, except functions Anycubic Cloud has no command for (Z-offset, air purifier, G-code console, printer storage). Those are hidden while a Cloud printer is active; AI failure detection is the opposite, a Cloud-only setting. Buttons that make no sense in the current state (Start while running, Stop while stopped, motion during a print) are disabled. Over Cloud, X/Y and Z are homed separately, so the Home button in OrcaSlicer's Device tab homes X/Y only. Extrude and Retract over Cloud run the printer's own routine: it heats the nozzle and sets the length itself.
@@ -32,6 +34,8 @@ The `Device` tab now connects to your printer by itself, and you can print from 
 
 ## Anycubic Cloud sign-in
 Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` (Windows: `HKCU\Software\Classes` and [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs); Linux: `~/.config/mimeapps.list` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py)), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
+
+If another program signs in to the same account, Anycubic can end the plugin's session. The plugin then stops asking the Cloud and shows `Reconnect` in the Workbench. It signs in again only after that click or when you start a print, without the browser, because this can end the session of the other program. For this it keeps the account's sign-in token in its settings (`cloud_account_token` in `orca_plugins/config.json`, next to the session token) until you sign out. After an update from 2.2.91 or older, sign out and sign in once to get this function.
 
 ## Installation (Windows)
 The installer can run before or after the first start of OrcaSlicer. Printers, custom presets and other settings you already have are kept.
@@ -85,6 +89,6 @@ python -m unittest discover -s tests -v     # tests (some run only on Windows or
 - Vendored libraries in `anycubic_orca_plugin/_vendor/` (paho-mqtt, pyaes) keep their own licenses in `_vendor/LICENSES/`.
 
 ## Credits
-The live Cloud status and the handling of ACE and RFID reports are based on what these projects found out about Anycubic's protocol: [anycubic-plugin](https://github.com/mister-dhruv/anycubic-plugin) (MIT), [OrcaCubic](https://github.com/cathome1/OrcaCubic) (MIT) and [Kobra Control](https://github.com/bloodf/kobracontrol) (GPL-3.0).
+The live Cloud status and the handling of ACE and RFID reports are based on what these projects found out about Anycubic's protocol: [anycubic-plugin](https://github.com/mister-dhruv/anycubic-plugin) (MIT), [OrcaCubic](https://github.com/cathome1/OrcaCubic) (MIT) and [Kobra Control](https://github.com/bloodf/kobracontrol) (GPL-3.0). Watching the printer after a LAN print start and temporary Cloud files also come from Kobra Control, printing without repeated permission questions from [kshensley71's fork](https://github.com/kshensley71/AnycubicOrcaPlugin).
 
 License: AGPL-3.0-or-later.
