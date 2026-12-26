@@ -8,6 +8,9 @@ Provides three native OrcaSlicer plugin capabilities in a single isolated wheel:
 
 from __future__ import annotations
 
+# Python loads this codec at the first network connection. Loaded that late, its compiled copy is saved while OrcaSlicer
+# already watches the plugin, and the user gets a permission question about "open" that names no file.
+import encodings.idna  # noqa: F401
 import os
 import tempfile
 from typing import Any, Dict

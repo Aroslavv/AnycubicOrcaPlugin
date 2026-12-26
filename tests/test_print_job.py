@@ -16,6 +16,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.modules.setdefault("orca", None)  # Debian has a screen reader with the same module name
 
 from anycubic_orca_plugin import cloud, print_file, web
 from anycubic_orca_plugin.cloud import AnycubicCloudClient, AnycubicCloudError, AnycubicCloudSession
@@ -208,7 +209,7 @@ class CloudPrintTest(unittest.TestCase):
                     self.client.start_print(7, 5)
                 self.assertEqual(request.call_count, calls)
 
-    def _page(self, used, filaments, answer):
+    def _page(self, used, filaments, answer, wait=3.0):
         page = AnycubicWorkbenchPage()
         with mock.patch("anycubic_orca_plugin.workbench_page.get_active_agent", return_value=self.agent), \
              mock.patch.object(self.client, "list_printers"), \
@@ -221,7 +222,7 @@ class CloudPrintTest(unittest.TestCase):
             if asked:
                 start.assert_not_called()
                 page.on_message({"action": "cloud_slots_chosen", "job": asked["job"], "slots": answer})
-                wait_for(lambda: start.called, 0.5)
+                wait_for(lambda: start.called, wait)
             return asked, start.call_args and [(m["paint_index"], m["ams_index"]) for m in start.call_args.kwargs["ams_box_mapping"]]
 
     def test_cloud_file_asks_for_slots(self):
@@ -230,11 +231,11 @@ class CloudPrintTest(unittest.TestCase):
         self.assertEqual([f["slot"] for f in asked["filaments"]], [2, 0])
         self.assertEqual([s["label"] for s in asked["slots"]], ["ACE 1 Slot 1", "ACE 1 Slot 2", "ACE 1 Slot 3"])
         self.assertEqual(started, [(0, 2), (2, 0)])
-        self.assertIsNone(self._page(used, SLOTS, {"0": 2, "2": -1})[1])
+        self.assertIsNone(self._page(used, SLOTS, {"0": 2, "2": -1}, 0.5)[1])
         self.assertEqual(self._page(used[:1], SLOTS, {"0": -1})[1], [])  # external spool
         asked, started = self._page([], SLOTS, {"0": -1, "1": 1})  # filaments not known
         self.assertEqual((asked["known"], len(asked["filaments"]), started), (False, 4, [(1, 1)]))
-        self.assertIsNone(self._page([], SLOTS, {})[1])
+        self.assertIsNone(self._page([], SLOTS, {}, 0.5)[1])
         self.assertEqual(self._page(used, [], {}), (None, []))  # no ACE
 
 

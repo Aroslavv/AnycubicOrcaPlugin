@@ -1303,7 +1303,10 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                 if client is not None:
                     with self._lock:
                         cached = list(self._cached_cloud_printers)
-                    if not cached or (cloud_poll_tick % 5 == 0):
+                    if client.expired:  # asking again is pointless until the user signs in or reconnects
+                        if cached:
+                            self._announce_cloud_printers_to_orca(cached)
+                    elif not cached or (cloud_poll_tick % 5 == 0):
                         cached = client.list_printers()
                         self.update_cached_cloud_printers(cached)
                     else:

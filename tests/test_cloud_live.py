@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pathlib
+import subprocess
 import sys
 import time
 import unittest
@@ -135,6 +136,36 @@ class CloudLiveTest(unittest.TestCase):
         with mock.patch.object(link, "_listen", side_effect=lambda email, kind: listen(link, kind)) as calls:
             link._run()
         return [c.args[1] for c in calls.call_args_list], logs
+
+    def test_starting_the_plugin_loads_no_new_module(self):
+        # OrcaSlicer asks for an unexplained permission when a module is first compiled after the plugin was loaded.
+        code = (
+            "import sys; sys.modules['orca'] = None\n"
+            "from anycubic_orca_plugin.printer_agent import AnycubicPrinterAgent\n"
+            "agent = AnycubicPrinterAgent(); agent._snapshot_server.port = 0; before = set(sys.modules)\n"
+            "agent.on_load(); print(agent._snapshot_server.bound_port > 0, sorted(set(sys.modules) - before))\n"
+        )
+        root = pathlib.Path(__file__).resolve().parents[1]
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip().splitlines()[-1:], ["True []"], out.stderr)
+
+    def test_discovery_does_not_ask_the_cloud_after_the_session_ended(self):
+        agent = AnycubicPrinterAgent()
+        agent._cached_cloud_printers = []
+        client = mock.Mock(expired=False)
+
+        def refuse():
+            client.expired = True
+            raise AnycubicCloudError("expired")
+
+        client.list_printers.side_effect = refuse
+        waits = iter([False, False, True])
+        agent._discovery_stop = mock.Mock()
+        agent._discovery_stop.is_set.side_effect = lambda: next(waits)
+        with mock.patch("anycubic_orca_plugin.printer_agent.discover_printers_ssdp", return_value=[]), \
+                mock.patch.object(agent, "get_cloud_client", return_value=client):
+            agent._discovery_worker()
+        self.assertEqual(client.list_printers.call_count, 1)
 
     def test_refused_sign_in_is_not_repeated(self):
         kinds, logs = self._link(lambda link, kind: setattr(link, "_refused", True))
