@@ -85,13 +85,13 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"100"
+		"30"
 	],
 	"fan_max_speed": [
-		"100"
+		"30"
 	],
 	"fan_min_speed": [
-		"100"
+		"0"
 	],
 	"filament_cooling_final_speed": [
 		"0"
@@ -229,10 +229,10 @@
 		"0"
 	],
 	"nozzle_temperature": [
-		"205"
+		"300"
 	],
 	"nozzle_temperature_initial_layer": [
-		"215"
+		"300"
 	],
 	"nozzle_temperature_range_high": [
 		"300"
@@ -259,7 +259,7 @@
 		"1"
 	],
 	"slow_down_layer_time": [
-		"8"
+		"6"
 	],
 	"slow_down_min_speed": [
 		"10"

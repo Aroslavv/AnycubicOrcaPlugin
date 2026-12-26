@@ -241,10 +241,10 @@
 		"240"
 	],
 	"nozzle_temperature_range_high": [
-		"230"
+		"270"
 	],
 	"nozzle_temperature_range_low": [
-		"190"
+		"215"
 	],
 	"overhang_fan_speed": [
 		"100"

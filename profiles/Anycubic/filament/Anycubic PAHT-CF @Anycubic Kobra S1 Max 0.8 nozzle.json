@@ -58,10 +58,10 @@
 		"5"
 	],
 	"cool_plate_temp": [
-		"35"
+		"0"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"0"
 	],
 	"default_filament_colour": [
 		""
@@ -85,7 +85,7 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"100"
+		"5"
 	],
 	"fan_cooling_layer_time_BRASS": [
 		"5"
@@ -94,7 +94,7 @@
 		"5"
 	],
 	"fan_max_speed": [
-		"100"
+		"30"
 	],
 	"fan_max_speed_BRASS": [
 		"30"
@@ -103,7 +103,7 @@
 		"30"
 	],
 	"fan_min_speed": [
-		"100"
+		"10"
 	],
 	"fan_min_speed_BRASS": [
 		"10"
@@ -268,7 +268,7 @@
 		"-1"
 	],
 	"nozzle_temperature": [
-		"220"
+		"280"
 	],
 	"nozzle_temperature_BRASS": [
 		"280"
@@ -277,7 +277,7 @@
 		"280"
 	],
 	"nozzle_temperature_initial_layer": [
-		"220"
+		"280"
 	],
 	"nozzle_temperature_initial_layer_BRASS": [
 		"280"
@@ -313,7 +313,7 @@
 		"1"
 	],
 	"slow_down_layer_time": [
-		"8"
+		"2"
 	],
 	"slow_down_layer_time_BRASS": [
 		"2"

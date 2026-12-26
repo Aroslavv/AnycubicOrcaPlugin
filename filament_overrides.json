@@ -1,0 +1,4046 @@
+{
+  "Anycubic ABS @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "nozzle_temperature_range_high": [
+      "270"
+    ],
+    "nozzle_temperature_range_low": [
+      "230"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.05"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.05"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 Max V2 0.25 nozzle": {
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "filament_density": [
+      "1.05"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "filament_density": [
+      "1.05"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "nozzle_temperature_range_high": [
+      "270"
+    ],
+    "nozzle_temperature_range_low": [
+      "230"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 4 0.25 nozzle": {
+    "filament_density": [
+      "1.05"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 4 0.4 nozzle": {
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra 4 0.8 nozzle": {
+    "filament_density": [
+      "1.05"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra S1 0.25 nozzle": {
+    "filament_density": [
+      "1.04"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_flow_ratio": [
+      "0.93"
+    ],
+    "hot_plate_temp": [
+      "100"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "100"
+    ],
+    "textured_plate_temp": [
+      "110"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "110"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.04"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.04"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra S1 Max 0.25 nozzle": {
+    "filament_max_volumetric_speed": [
+      "2"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "filament_density": [
+      "1.04"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "80"
+    ],
+    "fan_min_speed": [
+      "30"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "6"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra X 0.25 nozzle": {
+    "filament_density": [
+      "1.05"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra X 0.4 nozzle": {
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ]
+  },
+  "Anycubic ABS @Anycubic Kobra X 0.8 nozzle": {
+    "filament_density": [
+      "1.05"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.07"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "textured_plate_temp": [
+      "100"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "100"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.07"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.07"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 Max V2 0.25 nozzle": {
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "filament_density": [
+      "1.07"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "filament_density": [
+      "1.07"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 4 0.25 nozzle": {
+    "filament_density": [
+      "1.07"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 4 0.4 nozzle": {
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra 4 0.8 nozzle": {
+    "filament_density": [
+      "1.07"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra S1 0.25 nozzle": {
+    "filament_density": [
+      "1.07"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "20"
+    ],
+    "filament_flow_ratio": [
+      "0.95"
+    ],
+    "filament_max_volumetric_speed": [
+      "16"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "nozzle_temperature_range_low": [
+      "250"
+    ],
+    "overhang_fan_speed": [
+      "80"
+    ],
+    "pressure_advance": [
+      "0.04"
+    ],
+    "textured_plate_temp": [
+      "110"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "110"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "filament_density": [
+      "1.07"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra S1 Max 0.25 nozzle": {
+    "filament_max_volumetric_speed": [
+      "2"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "80"
+    ],
+    "fan_min_speed": [
+      "30"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "6"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra X 0.25 nozzle": {
+    "filament_density": [
+      "1.07"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra X 0.4 nozzle": {
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ]
+  },
+  "Anycubic ASA @Anycubic Kobra X 0.8 nozzle": {
+    "filament_density": [
+      "1.07"
+    ]
+  },
+  "Anycubic PA @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "fan_cooling_layer_time": [
+      "65"
+    ],
+    "fan_max_speed": [
+      "90"
+    ],
+    "fan_min_speed": [
+      "40"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "8"
+    ]
+  },
+  "Anycubic PA @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "65"
+    ],
+    "fan_max_speed": [
+      "90"
+    ],
+    "fan_min_speed": [
+      "40"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "8"
+    ]
+  },
+  "Anycubic PA6-CF @Anycubic Kobra S1 0.4 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "0"
+    ],
+    "nozzle_temperature": [
+      "300"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "300"
+    ],
+    "slow_down_layer_time": [
+      "6"
+    ]
+  },
+  "Anycubic PA6-CF @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Anycubic PA6-CF @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "fan_cooling_layer_time": [
+      "5"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "2"
+    ]
+  },
+  "Anycubic PA6-CF @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "5"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "2"
+    ]
+  },
+  "Anycubic PAHT-CF @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "fan_cooling_layer_time": [
+      "5"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "280"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "280"
+    ],
+    "slow_down_layer_time": [
+      "2"
+    ]
+  },
+  "Anycubic PAHT-CF @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "fan_cooling_layer_time": [
+      "5"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "280"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "280"
+    ],
+    "slow_down_layer_time": [
+      "2"
+    ]
+  },
+  "Anycubic PC @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Anycubic PC @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Anycubic PC @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "60"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "2"
+    ]
+  },
+  "Anycubic PC @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "60"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "2"
+    ]
+  },
+  "Anycubic PC-CF @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "40"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "slow_down_layer_time": [
+      "12"
+    ]
+  },
+  "Anycubic PC-CF @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "40"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "slow_down_layer_time": [
+      "12"
+    ]
+  },
+  "Anycubic PC-GF @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "40"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "slow_down_layer_time": [
+      "12"
+    ]
+  },
+  "Anycubic PC-GF @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "40"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "slow_down_layer_time": [
+      "12"
+    ]
+  },
+  "Anycubic PEBA @Anycubic Kobra S1 0.4 nozzle": {
+    "nozzle_temperature_range_high": [
+      "250"
+    ],
+    "nozzle_temperature_range_low": [
+      "220"
+    ]
+  },
+  "Anycubic PEBA @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "nozzle_temperature_range_high": [
+      "250"
+    ],
+    "nozzle_temperature_range_low": [
+      "220"
+    ]
+  },
+  "Anycubic PET-CF @Anycubic Kobra S1 0.4 nozzle": {
+    "fan_cooling_layer_time": [
+      "5"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "slow_down_layer_time": [
+      "2"
+    ]
+  },
+  "Anycubic PET-CF @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "slow_down_layer_time": [
+      "6"
+    ]
+  },
+  "Anycubic PET-CF @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "30"
+    ],
+    "fan_min_speed": [
+      "10"
+    ],
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ],
+    "slow_down_layer_time": [
+      "6"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 2 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 2 Neo 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "textured_plate_temp": [
+      "70"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 Max V2 0.25 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 3 V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "fan_max_speed": [
+      "80"
+    ],
+    "fan_min_speed": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "70"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra 4 0.25 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra S1 0.25 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "filament_retraction_length": [
+      "0.8"
+    ],
+    "filament_retraction_speed": [
+      "30"
+    ],
+    "hot_plate_temp": [
+      "75"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "75"
+    ],
+    "nozzle_temperature": [
+      "230"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "230"
+    ],
+    "pressure_advance": [
+      "0.04"
+    ],
+    "textured_plate_temp": [
+      "75"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "75"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra S1 Max 0.25 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "90"
+    ],
+    "fan_min_speed": [
+      "40"
+    ],
+    "nozzle_temperature": [
+      "235"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "245"
+    ],
+    "nozzle_temperature_range_high": [
+      "260"
+    ],
+    "slow_down_layer_time": [
+      "12"
+    ]
+  },
+  "Anycubic PETG @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "90"
+    ],
+    "fan_min_speed": [
+      "30"
+    ],
+    "slow_down_layer_time": [
+      "12"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra 3 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "230"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG High Speed @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "textured_plate_temp": [
+      "75"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "75"
+    ]
+  },
+  "Anycubic PETG Translucent @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "230"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG Translucent @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG Translucent @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Anycubic PETG-CF @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "fan_cooling_layer_time": [
+      "10"
+    ],
+    "fan_max_speed": [
+      "60"
+    ],
+    "fan_min_speed": [
+      "30"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ],
+    "slow_down_layer_time": [
+      "6"
+    ]
+  },
+  "Anycubic PETG-CF @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG-CF @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PETG-CF @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "fan_cooling_layer_time": [
+      "30"
+    ],
+    "fan_max_speed": [
+      "60"
+    ],
+    "fan_min_speed": [
+      "30"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ],
+    "slow_down_layer_time": [
+      "6"
+    ]
+  },
+  "Anycubic PETG-CF @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 2 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 2 Neo 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 0.2 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "65"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "65"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "fan_max_speed": [
+      "80"
+    ],
+    "fan_min_speed": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 Max V2 0.25 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 V2 0.2 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 3 V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "fan_max_speed": [
+      "80"
+    ],
+    "fan_min_speed": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 4 0.25 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "215"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra Neo 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 0.25 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "filament_max_volumetric_speed": [
+      "2"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "filament_max_volumetric_speed": [
+      "16"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 Max 0.25 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra X 0.25 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra X 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA @Anycubic Kobra X 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA Clear @Anycubic Kobra S1 0.25 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "filament_max_volumetric_speed": [
+      "2"
+    ]
+  },
+  "Anycubic PLA Clear @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Clear @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Clear @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Galaxy @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Galaxy @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Galaxy @Anycubic Kobra 3 V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Galaxy @Anycubic Kobra 3 V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "fan_max_speed": [
+      "80"
+    ],
+    "fan_min_speed": [
+      "60"
+    ]
+  },
+  "Anycubic PLA Galaxy @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Galaxy @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Galaxy @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 2 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "210"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "220"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra X 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Glow @Anycubic Kobra X 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "210"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature_range_high": [
+      "230"
+    ],
+    "nozzle_temperature_range_low": [
+      "190"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "210"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "210"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "filament_retraction_speed": [
+      "80"
+    ],
+    "filament_z_hop_types": [
+      "Auto Lift"
+    ],
+    "pressure_advance": [
+      "0.025"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "220"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra X 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA High Speed @Anycubic Kobra X 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "220"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA Luminous @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 3 V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 3 V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "215"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Marble @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 2 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "65"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "65"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "215"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra X 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Matte @Anycubic Kobra X 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "210"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra 3 V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra 3 V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "fan_max_speed": [
+      "80"
+    ],
+    "fan_min_speed": [
+      "60"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Metal @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA SE @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "65"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "65"
+    ]
+  },
+  "Anycubic PLA SE @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 2 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 3 V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "fan_min_speed": [
+      "80"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "230"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "230"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "filament_flow_ratio": [
+      "0.95"
+    ],
+    "pressure_advance": [
+      "0.024"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra X 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Silk @Anycubic Kobra X 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "230"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "230"
+    ]
+  },
+  "Anycubic PLA Slik @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "textured_plate_temp": [
+      "65"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "65"
+    ]
+  },
+  "Anycubic PLA Translucent @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Translucent @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Translucent @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Translucent @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Translucent @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 3 V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "215"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra S1 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra S1 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra X 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA Wood @Anycubic Kobra X 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 2 Plus 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 2 Pro 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "nozzle_temperature": [
+      "210"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "220"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "205"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra X 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA+ @Anycubic Kobra X 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "220"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra 4 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra 4 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "nozzle_temperature": [
+      "220"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PLA-CF @Anycubic Kobra X 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Anycubic PVA @Anycubic Kobra 4 0.4 nozzle": {
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PVA @Anycubic Kobra 4 0.8 nozzle": {
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PVA @Anycubic Kobra X 0.4 nozzle": {
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic PVA @Anycubic Kobra X 0.8 nozzle": {
+    "nozzle_temperature": [
+      "240"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "240"
+    ]
+  },
+  "Anycubic TPU 95A @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU 95A @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU 95A @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra 2 Max 0.4 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra 3 Max 0.6 nozzle": {
+    "nozzle_temperature_range_high": [
+      "270"
+    ],
+    "nozzle_temperature_range_low": [
+      "215"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra 3 Max V2 0.6 nozzle": {
+    "hot_plate_temp": [
+      "65"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "65"
+    ],
+    "nozzle_temperature": [
+      "210"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "215"
+    ],
+    "textured_plate_temp": [
+      "65"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "65"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra 3 Max V2 0.8 nozzle": {
+    "hot_plate_temp": [
+      "65"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "65"
+    ],
+    "nozzle_temperature": [
+      "210"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "215"
+    ],
+    "textured_plate_temp": [
+      "65"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "65"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra 4 0.4 nozzle": {
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra 4 0.6 nozzle": {
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra 4 0.8 nozzle": {
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra S1 0.4 nozzle": {
+    "filament_retraction_length": [
+      "1"
+    ],
+    "filament_retraction_speed": [
+      "30"
+    ],
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra S1 0.6 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ],
+    "cool_plate_temp": [
+      "35"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "35"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra S1 0.8 nozzle": {
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ],
+    "cool_plate_temp": [
+      "35"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "35"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra X 0.6 nozzle": {
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic TPU @Anycubic Kobra X 0.8 nozzle": {
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Anycubic TPU for ACE @Anycubic Kobra 4 0.8 nozzle": {
+    "nozzle_temperature": [
+      "220"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Anycubic TPU for ACE @Anycubic Kobra S1 Max 0.4 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU for ACE @Anycubic Kobra S1 Max 0.6 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU for ACE @Anycubic Kobra S1 Max 0.8 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Anycubic TPU for ACE @Anycubic Kobra X 0.8 nozzle": {
+    "nozzle_temperature": [
+      "220"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "220"
+    ]
+  },
+  "Generic ABS @Anycubic": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "eng_plate_temp": [
+      "90"
+    ],
+    "eng_plate_temp_initial_layer": [
+      "90"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic ABS @Anycubic Kobra 3 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "nozzle_temperature_range_high": [
+      "270"
+    ],
+    "nozzle_temperature_range_low": [
+      "230"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic ABS @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic ABS @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic ABS @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ]
+  },
+  "Generic ASA @Anycubic": {
+    "cool_plate_temp": [
+      "0"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "0"
+    ],
+    "eng_plate_temp": [
+      "90"
+    ],
+    "eng_plate_temp_initial_layer": [
+      "90"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic ASA @Anycubic Kobra 4 0.4 nozzle": {
+    "nozzle_temperature": [
+      "270"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "270"
+    ]
+  },
+  "Generic PA @Anycubic": {
+    "eng_plate_temp": [
+      "90"
+    ],
+    "eng_plate_temp_initial_layer": [
+      "90"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "nozzle_temperature_range_high": [
+      "260"
+    ],
+    "nozzle_temperature_range_low": [
+      "250"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic PA-CF @Anycubic": {
+    "eng_plate_temp": [
+      "90"
+    ],
+    "eng_plate_temp_initial_layer": [
+      "90"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "nozzle_temperature_range_high": [
+      "260"
+    ],
+    "nozzle_temperature_range_low": [
+      "250"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic PC @Anycubic": {
+    "eng_plate_temp": [
+      "90"
+    ],
+    "eng_plate_temp_initial_layer": [
+      "90"
+    ],
+    "hot_plate_temp": [
+      "90"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "90"
+    ],
+    "nozzle_temperature": [
+      "260"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "260"
+    ],
+    "nozzle_temperature_range_high": [
+      "260"
+    ],
+    "nozzle_temperature_range_low": [
+      "250"
+    ],
+    "textured_plate_temp": [
+      "90"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "90"
+    ]
+  },
+  "Generic PETG @Anycubic": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "hot_plate_temp": [
+      "70"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "230"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "230"
+    ],
+    "textured_plate_temp": [
+      "70"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Generic PETG @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Generic PETG @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Generic PETG @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ]
+  },
+  "Generic PETG Basic @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "70"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "70"
+    ],
+    "nozzle_temperature": [
+      "235"
+    ],
+    "nozzle_temperature_initial_layer": [
+      "235"
+    ]
+  },
+  "Generic PLA @Anycubic": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Generic PLA @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA Silk @Anycubic Kobra 3 Max 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA Silk @Anycubic Kobra 3 Max V2 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA Silk @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA Silk @Anycubic Kobra S1 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA+ @Anycubic Kobra 4 0.4 nozzle": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Generic PLA-CF @Anycubic": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ],
+    "hot_plate_temp": [
+      "60"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "60"
+    ],
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Generic PVA @Anycubic": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Generic TPU @Anycubic": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Generic TPU @Anycubic Kobra 3 0.4 nozzle": {
+    "textured_plate_temp": [
+      "60"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "60"
+    ]
+  },
+  "Generic TPU @Anycubic Kobra S1 0.4 nozzle": {
+    "hot_plate_temp": [
+      "55"
+    ],
+    "hot_plate_temp_initial_layer": [
+      "55"
+    ],
+    "textured_plate_temp": [
+      "55"
+    ],
+    "textured_plate_temp_initial_layer": [
+      "55"
+    ]
+  },
+  "Panchroma PLA @Anycubic Kobra S1": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Polymaker PLA Pro @Anycubic Kobra S1": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  },
+  "Polymaker PLA Pro Metallic @Anycubic Kobra S1": {
+    "cool_plate_temp": [
+      "45"
+    ],
+    "cool_plate_temp_initial_layer": [
+      "45"
+    ]
+  }
+}

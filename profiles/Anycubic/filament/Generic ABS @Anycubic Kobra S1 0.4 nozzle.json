@@ -41,5 +41,11 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"110"
+	],
+	"cool_plate_temp": [
+		"0"
+	],
+	"cool_plate_temp_initial_layer": [
+		"0"
 	]
 }

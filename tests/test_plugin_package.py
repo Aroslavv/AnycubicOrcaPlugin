@@ -17,7 +17,7 @@ import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.1.2-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.2.0-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -135,7 +135,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.1.2", meta)
+            self.assertIn("Version: 2.2.0", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -330,7 +330,7 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
         ps1 = ROOT / "Install-AnycubicPlugin.ps1"
         return subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), "-Force", *args],
-            capture_output=True, text=True, check=False,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
         )
 
     @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
@@ -339,8 +339,10 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
         k1 = {"vendor": "Creality", "model": "Creality K1", "nozzle_diameter": "0.4"}
         app = {"use_printer_agents": False, "last_print_action": "export_gcode"}
         for before in (None, {"app": app, "models": []}, {"app": app, "models": [k1], "presets": {"machine": "Moja K1 ż"}}):
-            with self.subTest(conf=before), tempfile.TemporaryDirectory() as td:
+            with self.subTest(conf=before), tempfile.TemporaryDirectory() as tmp:
+                td = str(pathlib.Path(tmp) / "OrcaSlicer")
                 conf = pathlib.Path(td) / "OrcaSlicer.conf"
+                conf.parent.mkdir()
                 if before:
                     conf.write_text(json.dumps(before, indent=4, ensure_ascii=False), encoding="utf-8")
                 res = self._run_installer("-OrcaDataDir", td)
@@ -407,6 +409,61 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
             self.assertFalse((fake_orca / "system" / "Anycubic" / "machine").exists())
             self.assertEqual(conf.read_text(encoding="utf-8"), orig_conf)
             self.assertFalse((fake_orca / "anycubic_plugin_backup").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
+    def test_full_backup_and_restore(self):
+        def tree(folder):
+            return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+        with tempfile.TemporaryDirectory() as td:
+            orca = pathlib.Path(td) / "Orca Ż"
+            backups = pathlib.Path(td) / "Orca Ż_anycubic_backup"
+            args = ("-OrcaDataDir", str(orca))
+            self.assertEqual(self._run_installer("-RestoreBackup", *args).returncode, 1)  # nothing to restore
+            for rel, text in {"OrcaSlicer.conf": '{"app": {"use_printer_agents": false}}',
+                              "user/default/filament/Mój PETG.json": "{}", "system/Anycubic.json": "{}",
+                              "user/default/log/keep.txt": "x"}.items():
+                (orca / rel).parent.mkdir(parents=True, exist_ok=True)
+                (orca / rel).write_text(text, encoding="utf-8")
+            before = tree(orca)
+            (orca / "log").mkdir()
+            (orca / "log" / "debug.log").write_text("log")
+
+            for _ in range(3):  # one install, two updates
+                res = self._run_installer(*args)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual([p.name.split("_")[0] for p in sorted(backups.iterdir())], ["before-install", "before-update"])
+            (orca / "user/default/filament/Mój PETG.json").write_text("changed")
+            changed = tree(orca)
+
+            res = self._run_installer("-RestoreBackup", *args)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(tree(orca), before)
+            self.assertEqual(tree(next(backups.glob("before-restore_*"))), changed)
+
+            # A failed backup must stop the installation before anything changes
+            shutil.rmtree(backups)
+            backups.write_text("not a folder")
+            self.assertEqual(self._run_installer(*args).returncode, 1)
+            self.assertEqual(tree(orca), before)
+            self.assertEqual(self._run_installer("-SkipBackup", *args).returncode, 0)
+
+    @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
+    def test_filament_choice_is_remembered(self):
+        with tempfile.TemporaryDirectory() as td:
+            orca = pathlib.Path(td) / "OrcaSlicer"
+            system = orca / "system" / "Anycubic"
+            name = "Generic PETG @Anycubic.json"
+            for extra, folder in (([], "profiles/Anycubic/filament"), (["-Filaments", "Orca"], "filaments_orca"),
+                                  ([], "filaments_orca"), (["-Filaments", "Anycubic"], "profiles/Anycubic/filament")):
+                res = self._run_installer("-OrcaDataDir", str(orca), "-SkipBackup", *extra)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual((system / "filament" / name).read_bytes(), (ROOT / folder / name).read_bytes())
+                s1 = json.loads((system / "machine" / "Anycubic Kobra S1 0.4 nozzle.json").read_text(encoding="utf-8"))
+                self.assertEqual((s1["printer_agent"], s1["support_multi_bed_types"]), ("anycubic", "1"))
+            res = self._run_installer("-Uninstall", "-OrcaDataDir", str(orca))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse((orca / "anycubic_plugin_backup").exists())
 
     @unittest.skipUnless(sys.platform == "win32", "PowerShell installer")
     def test_installer_can_reset_settings(self):
@@ -1388,6 +1445,68 @@ class TestCloudControl(unittest.TestCase):
         while not cond() and time.time() < end:
             time.sleep(0.01)
         return cond()
+
+    def test_filament_overrides_are_in_the_profile_pack(self):
+        # OrcaSlicer's own values (PETG at 250-255 C) must not come back when the profiles are refreshed
+        overrides = json.loads((ROOT / "filament_overrides.json").read_text(encoding="utf-8"))
+        profiles = {}
+        for f in (ROOT / "profiles" / "Anycubic" / "filament").rglob("*.json"):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            profiles[d["name"]] = d
+        for name, values in overrides.items():
+            for key, value in values.items():
+                self.assertEqual(profiles[name].get(key), value, f"{name}: {key}")
+        for name in ("Generic PETG @Anycubic", "Anycubic PETG @Anycubic Kobra S1 0.4 nozzle"):
+            self.assertEqual(profiles[name]["nozzle_temperature"], ["230"])
+        for name in ("Generic TPU @Anycubic", "Anycubic TPU @Anycubic Kobra S1 0.4 nozzle"):
+            self.assertEqual({profiles[name][key][0] for key in ("hot_plate_temp", "textured_plate_temp")}, {"55"})
+        for name in ("Generic ABS @Anycubic", "Generic ASA @Anycubic", "Anycubic ABS @Anycubic Kobra S1 0.4 nozzle"):
+            self.assertEqual(profiles[name]["cool_plate_temp"], ["0"])
+        originals = {json.loads(f.read_text(encoding="utf-8"))["name"] for f in (ROOT / "filaments_orca").rglob("*.json")}
+        self.assertEqual(originals, set(overrides))
+
+    def test_filaments_stay_within_the_limits_of_their_printers(self):
+        # highest (bed, nozzle) temperature of each printer, from Anycubic's specifications
+        limits = {
+            "4Max Pro": (100, 260), "4Max Pro 2": (100, 260), "Chiron": (100, 260), "Predator": (100, 250),
+            "Vyper": (110, 260), "i3 Mega S": (100, 260), "Kobra": (110, 260), "Kobra Neo": (110, 260),
+            "Kobra Plus": (100, 260), "Kobra Max": (90, 260), "Kobra 2": (110, 260), "Kobra 2 Neo": (110, 260),
+            "Kobra 2 Pro": (110, 260), "Kobra 2 Plus": (90, 260), "Kobra 2 Max": (90, 260), "Kobra 3": (110, 300),
+            "Kobra 3 V2": (110, 300), "Kobra 3 Max": (90, 300), "Kobra 3 Max V2": (90, 300), "Kobra X": (100, 300),
+            "Kobra 4": (100, 300), "Kobra S1": (120, 320), "Kobra S1 Max": (120, 350),
+        }
+
+        def load(folder):
+            files = (ROOT / "profiles" / "Anycubic" / folder).rglob("*.json")
+            return {d["name"]: d for d in (json.loads(f.read_text(encoding="utf-8")) for f in files)}
+
+        def resolve(profiles, name):
+            d = profiles[name]
+            return {**(resolve(profiles, d["inherits"]) if d.get("inherits") else {}), **d}
+
+        machines, filaments, problems = load("machine"), load("filament"), []
+        for name, d in filaments.items():
+            if d.get("instantiation") != "true":
+                continue
+            values = resolve(filaments, name)
+            for printer in values["compatible_printers"]:
+                bed, nozzle = limits[resolve(machines, printer)["printer_model"].replace("Anycubic ", "", 1)]
+                for key, value in values.items():
+                    limit = bed if "plate_temp" in key else nozzle
+                    if ("plate_temp" in key or key in ("nozzle_temperature", "nozzle_temperature_initial_layer")) \
+                            and value[0] != "nil" and float(value[0]) > limit:
+                        problems.append(f"{name}, {printer}: {key} {value[0]} > {limit}")
+        self.assertEqual(problems, [])
+
+    def test_processes_use_line_widths_of_their_nozzle(self):
+        # OrcaSlicer's 0.20 mm processes of the Kobra S1 0.6 and 0.8 nozzles have the 0.4 nozzle's line widths
+        folder = ROOT / "profiles" / "Anycubic" / "process"
+        for nozzle, width in (("0.6", "0.62"), ("0.8", "0.82")):
+            d = json.loads((folder / f"0.20mm Standard @Anycubic Kobra S1 {nozzle} nozzle.json").read_text(encoding="utf-8"))
+            self.assertEqual(d["layer_height"], "0.2")
+            self.assertEqual({v for k, v in d.items() if k.endswith("line_width")}, {width})
+        child = json.loads((folder / "0.40mm Standard @Anycubic Kobra S1 0.8 nozzle.json").read_text(encoding="utf-8"))
+        self.assertEqual(child["layer_height"], "0.4")
 
     def test_profile_address_selects_the_matching_cloud_printer(self):
         s1, big = "anycubic-anycubic-kobra-s1", "anycubic-anycubic-kobra-s1-max"

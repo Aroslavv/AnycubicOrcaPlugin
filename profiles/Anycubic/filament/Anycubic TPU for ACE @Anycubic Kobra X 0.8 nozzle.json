@@ -250,10 +250,10 @@
 		"-1"
 	],
 	"nozzle_temperature": [
-		"260"
+		"220"
 	],
 	"nozzle_temperature_initial_layer": [
-		"260"
+		"220"
 	],
 	"nozzle_temperature_range_high": [
 		"230"

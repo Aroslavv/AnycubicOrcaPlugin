@@ -8,6 +8,8 @@
       - registers the Anycubic Cloud sign-in bridge (acnext:// and acnextcn://) in HKCU
       - installs the Anycubic printer profiles to %APPDATA%\OrcaSlicer\system\
       - enables 'use_printer_agents' in OrcaSlicer.conf
+    Before every install the whole OrcaSlicer data folder (without logs) is copied to
+    %APPDATA%\OrcaSlicer_anycubic_backup\; -RestoreBackup brings it back.
     Before the first change a backup is made (registry, profiles, settings).
     An update keeps the plugin settings and the Anycubic Cloud sign-in.
     Later installs do NOT overwrite that backup, so it always holds the state
@@ -17,6 +19,15 @@
 
 .PARAMETER Uninstall
     Removes the plugin and restores the previous settings.
+.PARAMETER RestoreBackup
+    Replaces the OrcaSlicer data folder with the full backup made before the plugin was installed
+    (or, if there is none, before the last update). The current folder is kept next to the backup.
+.PARAMETER SkipBackup
+    Installs without making the full backup.
+.PARAMETER Filaments
+    Anycubic: filament profiles with the corrected Anycubic values (temperatures etc.).
+    Orca: OrcaSlicer's own filament values. Without this parameter the installer asks once
+    and remembers the answer for updates.
 .PARAMETER ResetSettings
     Installs with empty plugin settings (you have to sign in to Anycubic Cloud again).
 .PARAMETER SkipProfiles
@@ -33,6 +44,9 @@
 #>
 param(
     [switch]$Uninstall,
+    [switch]$RestoreBackup,
+    [switch]$SkipBackup,
+    [ValidateSet("Anycubic", "Orca")][string]$Filaments,
     [switch]$ResetSettings,
     [switch]$SkipProfiles,
     [switch]$SkipUriHandler,
@@ -43,7 +57,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$PluginVersion = "2.1.2"
+$PluginVersion = "2.2.0"
 $PluginPrefix  = "anycubic_orca_plugin-"
 # For releases that change the meaning or format of a saved setting: set this to that release (e.g. "2.1.0")
 # and leave it there. Settings saved by older versions are then reset. New settings alone do not need it.
@@ -54,11 +68,13 @@ $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $WheelSrc    = Join-Path $ScriptDir "dist\$WheelName"
 $BridgeSrc   = Join-Path $ScriptDir "anycubic_oauth_bridge.vbs"
 $ProfilesSrc = Join-Path $ScriptDir "profiles"
+$OrcaFilamentsSrc = Join-Path $ScriptDir "filaments_orca"
 
 $UsingDefaultOrcaDir = [string]::IsNullOrWhiteSpace($OrcaDataDir)
 if ($UsingDefaultOrcaDir) {
     $OrcaDataDir = Join-Path $env:APPDATA "OrcaSlicer"
 }
+$OrcaDataDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OrcaDataDir).TrimEnd('\', '/')
 $ManageRegistry = (-not $SkipUriHandler) -and ($UsingDefaultOrcaDir -or -not [string]::IsNullOrWhiteSpace($RegistryRoot))
 if ([string]::IsNullOrWhiteSpace($RegistryRoot)) {
     $RegistryRoot = "HKEY_CURRENT_USER\Software"
@@ -71,6 +87,9 @@ $PluginCfg    = Join-Path $PluginsRoot "config.json"
 $SystemDir    = Join-Path $OrcaDataDir "system"
 $OrcaConfPath = Join-Path $OrcaDataDir "OrcaSlicer.conf"
 $BackupDir    = Join-Path $OrcaDataDir "anycubic_plugin_backup"
+# Full copies of the data folder. Next to it, so that they survive deleting the OrcaSlicer folder.
+$FullBackupRoot = "${OrcaDataDir}_anycubic_backup"
+$FilamentChoiceFile = Join-Path $BackupDir "filaments.choice"
 $ProfileCache = Join-Path $SystemDir "Anycubic.opc"
 $LegacyJsonBak = Join-Path $SystemDir "Anycubic.json.bak_before_anycubic_plugin"
 
@@ -179,6 +198,74 @@ function Restore-UriHandler([string]$Scheme) {
     }
 }
 
+# ---------------------------------------------------------------- full backup
+
+function Copy-DataFolder([string]$From, [string]$To) {
+    # robocopy also handles paths longer than 260 characters; exit codes from 8 up are errors
+    & "$env:SystemRoot\System32\robocopy.exe" $From $To /E /R:1 /W:1 /XD (Join-Path $From "log") `
+        /XF "OrcaSlicer.conf.lock" "user.lock" /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Cannot copy $From to $To (robocopy code $LASTEXITCODE)" }
+}
+
+function Get-FullBackups([string]$Kind) {
+    # Oldest first: the names end with the date and time
+    if (-not (Test-Path -LiteralPath $FullBackupRoot)) { return @() }
+    return @(Get-ChildItem -LiteralPath $FullBackupRoot -Directory |
+        Where-Object { $_.Name -match "^${Kind}_\d{8}-\d{9}$" } | Sort-Object Name)
+}
+
+function New-FullBackupPath([string]$Kind) {
+    return Join-Path $FullBackupRoot ("${Kind}_" + (Get-Date).ToString("yyyyMMdd-HHmmssfff", [cultureinfo]::InvariantCulture))
+}
+
+function Backup-DataFolder {
+    if (-not (Test-Path -LiteralPath $OrcaDataDir) -or -not (Get-ChildItem -LiteralPath $OrcaDataDir -Force)) {
+        return  # OrcaSlicer has not been started yet
+    }
+    $kind = if (Get-InstalledPluginDirs) { "before-update" } else { "before-install" }
+    $target  = New-FullBackupPath $kind
+    $partial = Join-Path $FullBackupRoot "incomplete"
+    try {
+        if (Test-Path -LiteralPath $partial) { Remove-Item -Recurse -Force -LiteralPath $partial }
+        New-Item -ItemType Directory -Force -Path $partial | Out-Null
+        Copy-DataFolder $OrcaDataDir $partial
+        Move-Item -LiteralPath $partial -Destination $target
+    } catch {
+        throw "The backup of the OrcaSlicer settings failed, nothing was changed: $($_.Exception.Message) (-SkipBackup installs without it)"
+    }
+    Write-Ok "Backed up all OrcaSlicer settings to: $target"
+    # Only the newest copy made by updates is kept; copies from before an install are never deleted
+    foreach ($old in @(Get-FullBackups "before-update" | Select-Object -SkipLast 1)) {
+        Remove-Item -Recurse -Force -LiteralPath $old.FullName
+    }
+}
+
+function Invoke-RestoreBackup {
+    Write-Host "=== Restoring the OrcaSlicer settings ===" -ForegroundColor Cyan
+    Assert-OrcaNotRunning
+    $backup = Get-FullBackups "before-install" | Select-Object -Last 1
+    $beforePlugin = [bool]$backup
+    if (-not $backup) { $backup = Get-FullBackups "before-update" | Select-Object -Last 1 }
+    if (-not $backup) { throw "No backup found in: $FullBackupRoot" }
+
+    if (Test-Path -LiteralPath $OrcaDataDir) {
+        $kept = New-FullBackupPath "before-restore"
+        Move-Item -LiteralPath $OrcaDataDir -Destination $kept
+        Write-Ok "Kept the current settings in: $kept"
+    }
+    Copy-DataFolder $backup.FullName $OrcaDataDir
+    Write-Ok "Restored: $($backup.FullName)"
+    if ($beforePlugin) {
+        if ($ManageRegistry) {
+            foreach ($s in $Schemes) { Restore-UriHandler $s }
+            if (Test-Path -LiteralPath $StateRoot) { Remove-Item -LiteralPath $StateRoot -Recurse -Force }
+        }
+        Write-Host "`nOrcaSlicer is back in the state from before the plugin was installed." -ForegroundColor Green
+    } else {
+        Write-Host "`nOrcaSlicer is back in the state from before the last plugin update (the plugin is still installed)." -ForegroundColor Green
+    }
+}
+
 # ---------------------------------------------------------------- profiles
 
 function Backup-Profiles {
@@ -206,6 +293,21 @@ function Backup-Profiles {
     if (Test-Path -LiteralPath $ProfileCache) { Copy-Item -Force -LiteralPath $ProfileCache -Destination $BackupDir }
     Set-Content -LiteralPath $marker -Value $state -Encoding ASCII
     Write-Ok "Recorded pre-install state of the Anycubic profiles ($state)"
+}
+
+function Get-FilamentChoice {
+    if ($Filaments) { return $Filaments }
+    if (Test-Path -LiteralPath $FilamentChoiceFile) {
+        $saved = "$(Get-Content -LiteralPath $FilamentChoiceFile -Raw)".Trim()
+        if ($saved -in @("Anycubic", "Orca")) { return $saved }
+    }
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { return "Anycubic" }
+    Write-Host ""
+    Write-Host "The filament profiles of OrcaSlicer differ from Anycubic's (e.g. PETG at 250 instead of 230 C)."
+    Write-Host "Your own profiles are not overwritten; the printer connection works with both choices."
+    try { $answer = Read-Host "Use the corrected Anycubic filament settings? [Y/n]" } catch { $answer = "" }
+    if ("$answer".Trim() -match '^n') { return "Orca" }
+    return "Anycubic"
 }
 
 function Restore-Profiles {
@@ -424,6 +526,7 @@ function Invoke-Uninstall {
     }
     if (-not $SkipProfiles) { Restore-Profiles }
     Restore-OrcaConf
+    if (Test-Path -LiteralPath $FilamentChoiceFile) { Remove-Item -Force -LiteralPath $FilamentChoiceFile }
 
     if ((Test-Path -LiteralPath $BackupDir) -and -not (Get-ChildItem -LiteralPath $BackupDir -Force)) {
         Remove-Item -Force -LiteralPath $BackupDir
@@ -438,6 +541,9 @@ function Invoke-Install {
         throw "Plugin file not found: $WheelSrc"
     }
     Assert-OrcaNotRunning
+    $withProfiles = -not $SkipProfiles -and (Test-Path -LiteralPath (Join-Path $ProfilesSrc "Anycubic.json"))
+    if ($withProfiles) { $filamentChoice = Get-FilamentChoice }
+    if (-not $SkipBackup) { Backup-DataFolder }
 
     # Permissions granted earlier (also to an older version) are kept.
     $perms = [ordered]@{
@@ -487,7 +593,7 @@ function Invoke-Install {
 
     Update-OrcaConf
 
-    if (-not $SkipProfiles -and (Test-Path -LiteralPath (Join-Path $ProfilesSrc "Anycubic.json"))) {
+    if ($withProfiles) {
         New-Item -ItemType Directory -Force -Path $SystemDir | Out-Null
         Backup-Profiles
         if (Test-Path -LiteralPath $ProfileCache) { Remove-Item -Force -LiteralPath $ProfileCache }
@@ -495,7 +601,16 @@ function Invoke-Install {
         if (Test-Path -LiteralPath $targetDir) { Remove-Item -Recurse -Force -LiteralPath $targetDir }
         Copy-Item -Force -LiteralPath (Join-Path $ProfilesSrc "Anycubic.json") -Destination (Join-Path $SystemDir "Anycubic.json")
         Copy-Item -Recurse -Force -LiteralPath (Join-Path $ProfilesSrc "Anycubic") -Destination $targetDir
+        if ($filamentChoice -eq "Orca") {
+            Get-ChildItem -LiteralPath $OrcaFilamentsSrc | Copy-Item -Recurse -Force -Destination (Join-Path $targetDir "filament")
+        }
+        Set-Content -LiteralPath $FilamentChoiceFile -Value $filamentChoice -Encoding ASCII
         Write-Ok "Installed Anycubic printer profiles to: $SystemDir"
+        if ($filamentChoice -eq "Orca") {
+            Write-Ok "Filament settings: OrcaSlicer's own (to change: -Filaments Anycubic)"
+        } else {
+            Write-Ok "Filament settings: corrected Anycubic values (to change: -Filaments Orca)"
+        }
         Enable-AnycubicVendor
     }
 
@@ -503,11 +618,13 @@ function Invoke-Install {
     Write-Host "Installation completed successfully!" -ForegroundColor Green
     Write-Host "1. Start OrcaSlicer and accept the plugin permissions."
     Write-Host "2. Select your Anycubic printer."
-    Write-Host "3. 'Anycubic Workbench' tab: 'Sign In with Browser' (Cloud) or 'Scan LAN (SSDP)'."
+    Write-Host "3. 'Anycubic Workbench' tab: 'Sign In with Browser' (Cloud) or 'Scan LAN'."
 }
 
 try {
-    if ($Uninstall) { Invoke-Uninstall } else { Invoke-Install }
+    if ($RestoreBackup) { Invoke-RestoreBackup }
+    elseif ($Uninstall) { Invoke-Uninstall }
+    else { Invoke-Install }
     exit 0
 } catch {
     Write-Host ""

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -50,7 +51,7 @@ class LinuxInstallerTest(unittest.TestCase):
 
     def run_installer(self, *args: str, script: pathlib.Path = ROOT / "install_linux.py") -> str:
         res = subprocess.run([sys.executable, str(script), "--force", *args],
-                             env=self.env, capture_output=True, text=True, check=False)
+                             stdin=subprocess.DEVNULL, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         return res.stdout
 
@@ -109,6 +110,57 @@ class LinuxInstallerTest(unittest.TestCase):
             self.assertFalse((self.orca / "anycubic_plugin_backup").exists())
             self.assertFalse((self.share / "anycubic-orca-plugin").exists())
             self.assertFalse((self.share / "applications" / inst.DESKTOP_ID).exists())
+
+    def test_full_backup_and_restore(self):
+        def tree(folder: pathlib.Path) -> dict:
+            return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+        for rel, text in {"OrcaSlicer.conf": DEFAULT_CONF, "user/default/filament/Mój PETG.json": "{}",
+                          "system/Anycubic.json": "{}", "user/default/log/keep.txt": "x"}.items():
+            (self.orca / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.orca / rel).write_text(text, encoding="utf-8")
+        before = tree(self.orca)
+        (self.orca / "log").mkdir()
+        (self.orca / "log/debug.log").write_text("log")
+        for _ in range(3):  # one install, two updates
+            self.run_installer()
+        backups = self.config / "OrcaSlicer_anycubic_backup"
+        self.assertEqual([p.name.split("_")[0] for p in sorted(backups.iterdir())], ["before-install", "before-update"])
+        (self.orca / "user/default/filament/Mój PETG.json").write_text("changed")
+        changed = tree(self.orca)
+        self.run_installer("--restore-backup")
+        self.assertEqual(tree(self.orca), before)
+        self.assertEqual(tree(next(backups.glob("before-restore_*"))), changed)
+        self.assertNotIn(inst.DESKTOP_ID, self.mimeapps.read_text())
+
+        # A failed backup must stop the installation before anything changes
+        shutil.rmtree(backups)
+        backups.write_text("not a folder")
+        res = subprocess.run([sys.executable, str(ROOT / "install_linux.py"), "--force"],
+                             stdin=subprocess.DEVNULL, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(tree(self.orca), before)
+        self.run_installer("--skip-backup")
+
+    def test_filament_choice_is_remembered(self):
+        installed = self.orca / "system/Anycubic/filament"
+        names = ["Generic PETG @Anycubic.json", "Polymaker/Panchroma PLA @Anycubic Kobra S1.json"]
+        for extra, folder in (([], "profiles/Anycubic/filament"), (["--filaments", "orca"], "filaments_orca"),
+                              ([], "filaments_orca"), (["--filaments", "anycubic"], "profiles/Anycubic/filament")):
+            self.run_installer("--skip-backup", *extra)
+            for name in names:
+                self.assertEqual((installed / name).read_bytes(), (ROOT / folder / name).read_bytes())
+        self.run_installer("--uninstall")
+        self.assertFalse((self.orca / "anycubic_plugin_backup").exists())
+
+        class Terminal:
+            @staticmethod
+            def isatty() -> bool:
+                return True
+
+        for answer, choice in (("", "anycubic"), ("t", "anycubic"), ("N", "orca"), ("nie", "orca")):
+            with mock.patch.object(sys, "stdin", Terminal()), mock.patch("builtins.input", return_value=answer):
+                self.assertEqual(inst.ask_filaments([inst.OrcaData(self.orca)]), choice)
 
     def test_vendor_is_enabled_without_touching_other_printers(self):
         # At every start OrcaSlicer deletes the profiles of vendors that its settings do not list

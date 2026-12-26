@@ -1,36 +1,42 @@
 {
-    "type": "filament",
-    "name": "Anycubic TPU @Anycubic Kobra S1 0.8 nozzle",
-    "inherits": "Anycubic PLA @Anycubic Kobra S1 0.8 nozzle",
-    "from": "system",
-    "setting_id": "t0a9ytyOqtTOaqEY",
-    "filament_id": "OFMsDGbs",
-    "instantiation": "true",
-    "filament_settings_id": [
-        "Anycubic TPU @Anycubic Kobra S1 0.8 nozzle"
-    ],
-    "filament_type": [
-        "TPU"
-    ],
-    "filament_max_volumetric_speed": [
-        "3.2"
-    ],
-    "enable_pressure_advance": [
-        "0"
-    ],
-    "filament_retraction_length": [
-        "0.4"
-    ],
-    "overhang_fan_threshold": [
-        "95%"
-    ],
-    "textured_plate_temp": [
-        "35"
-    ],
-    "textured_plate_temp_initial_layer": [
-        "35"
-    ],
-    "compatible_printers": [
-        "Anycubic Kobra S1 0.8 nozzle"
-    ]
+	"type": "filament",
+	"name": "Anycubic TPU @Anycubic Kobra S1 0.8 nozzle",
+	"inherits": "Anycubic PLA @Anycubic Kobra S1 0.8 nozzle",
+	"from": "system",
+	"setting_id": "t0a9ytyOqtTOaqEY",
+	"filament_id": "OFMsDGbs",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"Anycubic TPU @Anycubic Kobra S1 0.8 nozzle"
+	],
+	"filament_type": [
+		"TPU"
+	],
+	"filament_max_volumetric_speed": [
+		"3.2"
+	],
+	"enable_pressure_advance": [
+		"0"
+	],
+	"filament_retraction_length": [
+		"0.4"
+	],
+	"overhang_fan_threshold": [
+		"95%"
+	],
+	"textured_plate_temp": [
+		"55"
+	],
+	"textured_plate_temp_initial_layer": [
+		"55"
+	],
+	"compatible_printers": [
+		"Anycubic Kobra S1 0.8 nozzle"
+	],
+	"cool_plate_temp": [
+		"35"
+	],
+	"cool_plate_temp_initial_layer": [
+		"35"
+	]
 }

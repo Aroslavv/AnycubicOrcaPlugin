@@ -51,10 +51,10 @@
 		"70"
 	],
 	"cool_plate_temp": [
-		"35"
+		"0"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"0"
 	],
 	"default_filament_colour": [
 		""
@@ -96,7 +96,7 @@
 		"20"
 	],
 	"filament_density": [
-		"1.24"
+		"1.07"
 	],
 	"filament_deretraction_speed": [
 		"80"

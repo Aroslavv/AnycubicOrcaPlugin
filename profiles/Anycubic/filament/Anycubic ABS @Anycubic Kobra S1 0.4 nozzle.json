@@ -13,7 +13,7 @@
 		"Anycubic"
 	],
 	"filament_flow_ratio": [
-		"0.95"
+		"0.93"
 	],
 	"filament_max_volumetric_speed": [
 		"15"
@@ -49,10 +49,10 @@
 		"70"
 	],
 	"cool_plate_temp": [
-		"90"
+		"0"
 	],
 	"cool_plate_temp_initial_layer": [
-		"90"
+		"0"
 	],
 	"default_filament_colour": [
 		""
@@ -199,10 +199,10 @@
 		"100"
 	],
 	"hot_plate_temp": [
-		"90"
+		"100"
 	],
 	"hot_plate_temp_initial_layer": [
-		"90"
+		"100"
 	],
 	"nozzle_temperature_initial_layer": [
 		"250"
@@ -244,6 +244,9 @@
 		"100"
 	],
 	"textured_plate_temp_initial_layer": [
-		"90"
+		"110"
+	],
+	"textured_plate_temp": [
+		"110"
 	]
 }

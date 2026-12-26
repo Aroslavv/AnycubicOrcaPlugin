@@ -26,5 +26,11 @@
 	],
 	"nozzle_temperature": [
 		"235"
+	],
+	"cool_plate_temp": [
+		"70"
+	],
+	"cool_plate_temp_initial_layer": [
+		"70"
 	]
 }

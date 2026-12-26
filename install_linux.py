@@ -8,6 +8,7 @@ Do not run it as root: everything is installed for the current user.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import pathlib
@@ -16,7 +17,7 @@ import shutil
 import subprocess
 import sys
 
-PLUGIN_VERSION = "2.1.2"
+PLUGIN_VERSION = "2.2.0"
 PLUGIN_PREFIX = "anycubic_orca_plugin-"
 # Keep equal to $ResetSettingsOlderThan in Install-AnycubicPlugin.ps1 (explained there).
 RESET_SETTINGS_OLDER_THAN = ""
@@ -29,6 +30,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 WHEEL_SRC = ROOT / "dist" / WHEEL_NAME
 BRIDGE_SRC = ROOT / "anycubic_oauth_bridge.py"
 PROFILES_SRC = ROOT / "profiles"
+ORCA_FILAMENTS_SRC = ROOT / "filaments_orca"
 
 SCHEMES = ("acnext", "acnextcn")
 DESKTOP_ID = "anycubic-orca-oauth-bridge.desktop"
@@ -225,6 +227,62 @@ class OrcaData:
         self.cache = self.system / "Anycubic.opc"  # OrcaSlicer builds it from the profiles
         self.conf = root / "OrcaSlicer.conf"
         self.backup = root / "anycubic_plugin_backup"
+        self.filament_choice = self.backup / "filaments.choice"
+        # Full copies of the data folder. Next to it, so that they survive deleting the OrcaSlicer folder.
+        real = root.resolve()
+        self.full_backups = real.with_name(real.name + "_anycubic_backup")
+
+    # ---- full backup
+
+    def _full_backups(self, kind: str) -> list[pathlib.Path]:
+        """Oldest first: the names end with the date and time."""
+        if not self.full_backups.is_dir():
+            return []
+        return sorted(p for p in self.full_backups.iterdir()
+                      if p.is_dir() and re.fullmatch(rf"{kind}_\d{{8}}-\d{{9}}", p.name))
+
+    def _new_backup_path(self, kind: str) -> pathlib.Path:
+        return self.full_backups / f"{kind}_{datetime.datetime.now().strftime('%Y%m%d-%H%M%S%f')[:-3]}"
+
+    @staticmethod
+    def _copy_data(src: pathlib.Path, dst: pathlib.Path) -> None:
+        def skip(folder: str, names: list[str]) -> list[str]:
+            top = pathlib.Path(folder) == src
+            return [n for n in names if top and n in ("log", "OrcaSlicer.conf.lock", "user.lock")]
+        shutil.copytree(src, dst, symlinks=True, ignore=skip)
+
+    def backup_all(self) -> None:
+        root = self.root.resolve()
+        if not root.is_dir() or not any(root.iterdir()):
+            return  # OrcaSlicer has not been started yet
+        target = self._new_backup_path("before-update" if self.installed() else "before-install")
+        partial = self.full_backups / "incomplete"
+        try:
+            self.full_backups.mkdir(parents=True, exist_ok=True)
+            remove(partial)
+            self._copy_data(root, partial)
+            partial.rename(target)
+        except OSError as e:  # shutil.Error is an OSError
+            raise InstallError(f"The backup of the OrcaSlicer settings failed, nothing was changed in {root}: {e} "
+                               "(--skip-backup installs without it)") from e
+        ok(f"Backed up all OrcaSlicer settings to: {target}")
+        # Only the newest copy made by updates is kept; copies from before an install are never deleted
+        for old in self._full_backups("before-update")[:-1]:
+            remove(old)
+
+    def restore_all(self) -> bool:
+        """Bring back the state from before the install (or the last update). False: there is no backup."""
+        found = self._full_backups("before-install") or self._full_backups("before-update")
+        if not found:
+            return False
+        root = self.root.resolve()
+        if root.exists():
+            kept = self._new_backup_path("before-restore")
+            root.rename(kept)
+            ok(f"Kept the current settings in: {kept}")
+        self._copy_data(found[-1], root)
+        ok(f"Restored: {found[-1]}")
+        return True
 
     # ---- plugin and its settings
 
@@ -323,7 +381,11 @@ class OrcaData:
 
     # ---- profiles
 
-    def install_profiles(self) -> None:
+    def saved_filament_choice(self) -> str:
+        choice = read_text(self.filament_choice).strip() if self.filament_choice.is_file() else ""
+        return choice if choice in ("anycubic", "orca") else ""
+
+    def install_profiles(self, filaments: str) -> None:
         marker = self.backup / "profiles.state"
         json_file, folder = self.system / "Anycubic.json", self.system / "Anycubic"
         if marker.is_file():
@@ -346,7 +408,14 @@ class OrcaData:
         remove(self.cache)
         shutil.copyfile(PROFILES_SRC / "Anycubic.json", json_file)
         shutil.copytree(PROFILES_SRC / "Anycubic", folder)
+        if filaments == "orca":
+            shutil.copytree(ORCA_FILAMENTS_SRC, folder / "filament", dirs_exist_ok=True)
+        write_text(self.filament_choice, filaments + "\n")
         ok(f"Installed Anycubic printer profiles to: {self.system}")
+        if filaments == "orca":
+            ok("Filament settings: OrcaSlicer's own (to change: --filaments anycubic)")
+        else:
+            ok("Filament settings: corrected Anycubic values (to change: --filaments orca)")
 
     def restore_profiles(self) -> None:
         marker = self.backup / "profiles.state"
@@ -429,6 +498,7 @@ class OrcaData:
         if not skip_profiles:
             self.restore_profiles()
         self.restore_conf()
+        remove(self.filament_choice)
         if self.backup.is_dir() and not any(self.backup.iterdir()):
             self.backup.rmdir()
 
@@ -450,6 +520,20 @@ def orca_data_dirs(custom: str) -> list[pathlib.Path]:
     return list(unique.values()) or [native]
 
 
+def ask_filaments(targets: list[OrcaData]) -> str:
+    """The saved answer, or ask. Without a terminal: the corrected values."""
+    saved = next(filter(None, (t.saved_filament_choice() for t in targets)), "")
+    if saved or not sys.stdin or not sys.stdin.isatty():
+        return saved or "anycubic"
+    print("\nThe filament profiles of OrcaSlicer differ from Anycubic's (e.g. PETG at 250 instead of 230 C).\n"
+          "Your own profiles are not overwritten; the printer connection works with both choices.")
+    try:
+        answer = input("Use the corrected Anycubic filament settings? [Y/n]: ")
+    except EOFError:
+        answer = ""
+    return "orca" if answer.strip().lower().startswith("n") else "anycubic"
+
+
 def orca_is_running() -> bool:
     for comm in pathlib.Path("/proc").glob("[0-9]*/comm"):
         try:
@@ -463,6 +547,12 @@ def orca_is_running() -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Anycubic plugin installer for OrcaSlicer 2.5+ (Linux)")
     ap.add_argument("--uninstall", action="store_true", help="remove the plugin and restore the previous settings")
+    ap.add_argument("--restore-backup", action="store_true",
+                    help="bring back all OrcaSlicer settings from before the plugin was installed "
+                         "(or before its last update); the current ones are kept next to the backup")
+    ap.add_argument("--skip-backup", action="store_true", help="install without the full backup")
+    ap.add_argument("--filaments", choices=("anycubic", "orca"), default="",
+                    help="corrected Anycubic filament values or OrcaSlicer's own (default: ask once and remember)")
     ap.add_argument("--reset-settings", action="store_true",
                     help="install with empty plugin settings (sign in to Anycubic Cloud again)")
     ap.add_argument("--skip-profiles", action="store_true", help="do not install / restore the printer profiles")
@@ -481,6 +571,14 @@ def main() -> int:
         for t in targets:
             info(f"OrcaSlicer data folder: {t.root}")
         manage_uri = not args.skip_uri_handler and not args.orca_data_dir
+        if args.restore_backup:
+            print("=== Restoring the OrcaSlicer settings ===")
+            if not any([t.restore_all() for t in targets]):
+                raise InstallError("No backup found in: " + ", ".join(str(t.full_backups) for t in targets))
+            if manage_uri and not any(t.installed() for t in targets):
+                UriHandler().uninstall()
+            print("\nOrcaSlicer settings restored.")
+            return 0
         if args.uninstall:
             print("=== Uninstalling Anycubic OrcaSlicer Plugin ===")
             for t in targets:
@@ -493,18 +591,23 @@ def main() -> int:
         print(f"=== Anycubic plugin {PLUGIN_VERSION} installer for OrcaSlicer 2.5+ ===")
         if not WHEEL_SRC.is_file():
             raise InstallError(f"Plugin file not found: {WHEEL_SRC}")
+        with_profiles = not args.skip_profiles and (PROFILES_SRC / "Anycubic.json").is_file()
+        filaments = (args.filaments or ask_filaments(targets)) if with_profiles else ""
+        if not args.skip_backup:
+            for t in targets:
+                t.backup_all()
         for t in targets:
             t.install_plugin(args.reset_settings)
             t.update_conf()
-            if not args.skip_profiles and (PROFILES_SRC / "Anycubic.json").is_file():
-                t.install_profiles()
+            if with_profiles:
+                t.install_profiles(filaments)
                 t.enable_vendor()
         if manage_uri:
             UriHandler().install()
         print("\nInstallation completed successfully!\n"
               "1. Start OrcaSlicer and accept the plugin permissions.\n"
               "2. Select your Anycubic printer.\n"
-              "3. 'Anycubic Workbench' tab: 'Sign In with Browser' (Cloud) or 'Scan LAN (SSDP)'.")
+              "3. 'Anycubic Workbench' tab: 'Sign In with Browser' (Cloud) or 'Scan LAN'.")
         return 0
     except (InstallError, OSError) as e:
         print(f"\n[ERROR] {e}", file=sys.stderr)

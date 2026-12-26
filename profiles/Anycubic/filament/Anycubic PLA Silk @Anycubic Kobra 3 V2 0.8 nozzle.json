@@ -47,5 +47,14 @@
 	],
 	"pressure_advance": [
 		"0.025"
+	],
+	"cool_plate_temp": [
+		"45"
+	],
+	"cool_plate_temp_initial_layer": [
+		"45"
+	],
+	"fan_min_speed": [
+		"80"
 	]
 }

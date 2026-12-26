@@ -393,7 +393,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.1.2"
+    AGENT_VERSION = "2.2.0"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:

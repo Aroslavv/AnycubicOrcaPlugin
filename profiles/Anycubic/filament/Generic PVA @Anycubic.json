@@ -29,5 +29,17 @@
 		"Anycubic 4Max Pro 0.4 nozzle",
 		"Anycubic 4Max Pro 2 0.4 nozzle",
 		"Anycubic Kobra 2 0.4 nozzle"
+	],
+	"hot_plate_temp": [
+		"55"
+	],
+	"hot_plate_temp_initial_layer": [
+		"55"
+	],
+	"textured_plate_temp": [
+		"55"
+	],
+	"textured_plate_temp_initial_layer": [
+		"55"
 	]
 }

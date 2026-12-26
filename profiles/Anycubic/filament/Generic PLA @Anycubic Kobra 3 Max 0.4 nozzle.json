@@ -29,5 +29,11 @@
 	],
 	"slow_down_layer_time": [
 		"11"
+	],
+	"cool_plate_temp": [
+		"45"
+	],
+	"cool_plate_temp_initial_layer": [
+		"45"
 	]
 }

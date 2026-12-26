@@ -22,10 +22,10 @@
 		"5"
 	],
 	"cool_plate_temp": [
-		"35"
+		"0"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"0"
 	],
 	"enable_pressure_advance": [
 		"1"
@@ -106,10 +106,10 @@
 		"100"
 	],
 	"hot_plate_temp": [
-		"95"
+		"90"
 	],
 	"hot_plate_temp_initial_layer": [
-		"95"
+		"90"
 	],
 	"nozzle_temperature": [
 		"250"
@@ -130,10 +130,10 @@
 		"60"
 	],
 	"textured_plate_temp": [
-		"95"
+		"90"
 	],
 	"textured_plate_temp_initial_layer": [
-		"95"
+		"90"
 	],
 	"compatible_printers": [
 		"Anycubic Kobra 3 Max V2 0.4 nozzle"

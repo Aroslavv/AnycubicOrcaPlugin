@@ -49,10 +49,10 @@
 		"80"
 	],
 	"cool_plate_temp": [
-		"35"
+		"45"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"45"
 	],
 	"default_filament_colour": [
 		""
@@ -163,7 +163,7 @@
 		"1"
 	],
 	"filament_retraction_speed": [
-		"30"
+		"80"
 	],
 	"filament_shrink": [
 		"100%"
@@ -193,7 +193,7 @@
 		"0.4"
 	],
 	"filament_z_hop_types": [
-		"Slope Lift"
+		"Auto Lift"
 	],
 	"full_fan_speed_layer": [
 		"0"
@@ -220,7 +220,7 @@
 		"50%"
 	],
 	"pressure_advance": [
-		"0.036"
+		"0.025"
 	],
 	"reduce_fan_stop_start_freq": [
 		"1"

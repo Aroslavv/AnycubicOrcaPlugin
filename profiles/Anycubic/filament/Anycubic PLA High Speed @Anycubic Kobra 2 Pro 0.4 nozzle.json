@@ -52,10 +52,10 @@
 		"70"
 	],
 	"cool_plate_temp": [
-		"35"
+		"45"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"45"
 	],
 	"default_filament_colour": [
 		""
@@ -211,10 +211,10 @@
 		"215"
 	],
 	"nozzle_temperature_range_high": [
-		"280"
+		"230"
 	],
 	"nozzle_temperature_range_low": [
-		"230"
+		"190"
 	],
 	"overhang_fan_speed": [
 		"100"

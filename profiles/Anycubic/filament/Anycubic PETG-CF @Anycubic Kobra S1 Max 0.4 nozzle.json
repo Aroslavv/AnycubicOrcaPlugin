@@ -58,10 +58,10 @@
 		"0"
 	],
 	"cool_plate_temp": [
-		"0"
+		"70"
 	],
 	"cool_plate_temp_initial_layer": [
-		"0"
+		"70"
 	],
 	"default_filament_colour": [
 		""
@@ -262,7 +262,7 @@
 		"-1"
 	],
 	"nozzle_temperature": [
-		"250"
+		"240"
 	],
 	"nozzle_temperature_BRASS": [
 		"250"
@@ -271,7 +271,7 @@
 		"250"
 	],
 	"nozzle_temperature_initial_layer": [
-		"250"
+		"240"
 	],
 	"nozzle_temperature_initial_layer_BRASS": [
 		"250"

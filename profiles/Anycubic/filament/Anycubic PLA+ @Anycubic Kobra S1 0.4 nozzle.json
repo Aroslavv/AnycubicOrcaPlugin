@@ -19,7 +19,7 @@
 		"15"
 	],
 	"nozzle_temperature": [
-		"210"
+		"205"
 	],
 	"compatible_printers": [
 		"Anycubic Kobra S1 0.4 nozzle"
@@ -49,10 +49,10 @@
 		"80"
 	],
 	"cool_plate_temp": [
-		"35"
+		"45"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"45"
 	],
 	"default_filament_colour": [
 		""

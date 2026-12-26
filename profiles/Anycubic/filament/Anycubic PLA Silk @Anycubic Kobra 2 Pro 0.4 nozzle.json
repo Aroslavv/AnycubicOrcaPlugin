@@ -35,5 +35,11 @@
 	],
 	"filament_wipe": [
 		"1"
+	],
+	"cool_plate_temp": [
+		"45"
+	],
+	"cool_plate_temp_initial_layer": [
+		"45"
 	]
 }

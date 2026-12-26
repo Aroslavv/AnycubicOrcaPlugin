@@ -113,5 +113,11 @@
 	],
 	"compatible_printers": [
 		"Anycubic Kobra 3 Max V2 0.4 nozzle"
+	],
+	"cool_plate_temp": [
+		"45"
+	],
+	"cool_plate_temp_initial_layer": [
+		"45"
 	]
 }

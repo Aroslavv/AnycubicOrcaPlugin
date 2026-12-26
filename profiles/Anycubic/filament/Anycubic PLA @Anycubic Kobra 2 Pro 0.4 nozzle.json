@@ -52,10 +52,10 @@
 		"70"
 	],
 	"cool_plate_temp": [
-		"35"
+		"45"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"45"
 	],
 	"default_filament_colour": [
 		""
@@ -247,9 +247,9 @@
 		"55"
 	],
 	"textured_plate_temp": [
-		"55"
+		"60"
 	],
 	"textured_plate_temp_initial_layer": [
-		"55"
+		"60"
 	]
 }

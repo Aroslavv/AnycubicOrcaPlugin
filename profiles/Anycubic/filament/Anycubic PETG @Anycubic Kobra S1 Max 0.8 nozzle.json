@@ -85,7 +85,7 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"100"
+		"30"
 	],
 	"fan_cooling_layer_time_BRASS": [
 		"30"
@@ -94,7 +94,7 @@
 		"30"
 	],
 	"fan_max_speed": [
-		"100"
+		"90"
 	],
 	"fan_max_speed_BRASS": [
 		"90"
@@ -103,7 +103,7 @@
 		"90"
 	],
 	"fan_min_speed": [
-		"100"
+		"30"
 	],
 	"fan_min_speed_BRASS": [
 		"30"
@@ -313,7 +313,7 @@
 		"1"
 	],
 	"slow_down_layer_time": [
-		"8"
+		"12"
 	],
 	"slow_down_layer_time_BRASS": [
 		"12"

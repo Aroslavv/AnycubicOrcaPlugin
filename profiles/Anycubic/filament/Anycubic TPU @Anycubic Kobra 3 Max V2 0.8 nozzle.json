@@ -73,16 +73,16 @@
 		"6"
 	],
 	"hot_plate_temp": [
-		"35"
+		"65"
 	],
 	"hot_plate_temp_initial_layer": [
-		"35"
+		"65"
 	],
 	"nozzle_temperature": [
-		"240"
+		"210"
 	],
 	"nozzle_temperature_initial_layer": [
-		"240"
+		"215"
 	],
 	"overhang_fan_threshold": [
 		"95%"
@@ -94,10 +94,10 @@
 		"10"
 	],
 	"textured_plate_temp": [
-		"35"
+		"65"
 	],
 	"textured_plate_temp_initial_layer": [
-		"35"
+		"65"
 	],
 	"compatible_printers": [
 		"Anycubic Kobra 3 Max V2 0.8 nozzle"

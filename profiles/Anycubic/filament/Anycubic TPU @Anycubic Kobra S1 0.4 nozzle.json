@@ -157,13 +157,13 @@
 		"nil"
 	],
 	"filament_retraction_length": [
-		"nil"
+		"1"
 	],
 	"filament_retraction_minimum_travel": [
 		"nil"
 	],
 	"filament_retraction_speed": [
-		"nil"
+		"30"
 	],
 	"filament_shrink": [
 		"100%"

@@ -1,4 +1,4 @@
-Anycubic OrcaSlicer Plugin 2.1.2 - installation guide (Linux)
+Anycubic OrcaSlicer Plugin 2.2.0 - installation guide (Linux)
 =============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (AppImage or Flatpak), python3.
@@ -14,7 +14,7 @@ INSTALL
    it) and open the "Anycubic Workbench" tab:
    - Cloud: click "Sign In with Browser". When the browser asks to open the
      Anycubic link, allow it. The sign-in completes in OrcaSlicer.
-   - LAN: enable LAN Mode on the printer, then click "Scan LAN (SSDP)" or
+   - LAN: enable LAN Mode on the printer, then click "Scan LAN" or
      enter its IP.
 6. After the Cloud sign-in OrcaSlicer's own "Device" tab connects to your
    printer by itself. If you have several printers of the same model, choose one
@@ -35,6 +35,12 @@ What the installer does:
 - registers the acnext:// and acnextcn:// links in ~/.config/mimeapps.list;
   this is what makes the Anycubic Cloud sign-in work
 - installs the Anycubic printer profiles and enables printer agents
+- asks once whether to use the corrected Anycubic filament settings (e.g. PETG at
+  230 instead of 250 C) or OrcaSlicer's own; updates keep the answer. To change
+  it run: sh install-linux.sh --filaments orca   (or anycubic)
+- before every install or update it copies ALL OrcaSlicer settings (your own
+  profiles too, only logs are left out) to OrcaSlicer_anycubic_backup, next to
+  the OrcaSlicer data folder (usually ~/.config/OrcaSlicer_anycubic_backup/)
 - on the FIRST install it backs up the previous settings. Updating keeps that
   backup, the plugin settings and the Anycubic Cloud sign-in
   (to start with empty settings: sh install-linux.sh --reset-settings)
@@ -43,3 +49,14 @@ UNINSTALL
 Close OrcaSlicer and run:  sh install-linux.sh --uninstall
 The previous settings are restored and the saved Anycubic Cloud session is
 deleted.
+
+BACK TO THE SETTINGS FROM BEFORE THE PLUGIN
+Uninstalling keeps your own profiles and everything you changed since. To bring
+back all OrcaSlicer settings exactly as they were before the plugin was
+installed, close OrcaSlicer and run:  sh install-linux.sh --restore-backup
+- If the plugin was first installed by version 2.1.2 or older, there is no such
+  copy; the state from before the last update is restored instead.
+- The current settings are not deleted: they are moved to a "before-restore"
+  folder next to the copies.
+- The copies contain your sign-in data, so do not share them. You can delete
+  that folder when you no longer need it.

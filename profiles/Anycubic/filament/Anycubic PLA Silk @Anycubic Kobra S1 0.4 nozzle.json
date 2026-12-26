@@ -13,7 +13,7 @@
 		"Anycubic"
 	],
 	"filament_flow_ratio": [
-		"0.96"
+		"0.95"
 	],
 	"filament_max_volumetric_speed": [
 		"12"
@@ -49,10 +49,10 @@
 		"80"
 	],
 	"cool_plate_temp": [
-		"35"
+		"45"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"45"
 	],
 	"default_filament_colour": [
 		""
@@ -220,7 +220,7 @@
 		"50%"
 	],
 	"pressure_advance": [
-		"0.036"
+		"0.024"
 	],
 	"reduce_fan_stop_start_freq": [
 		"1"

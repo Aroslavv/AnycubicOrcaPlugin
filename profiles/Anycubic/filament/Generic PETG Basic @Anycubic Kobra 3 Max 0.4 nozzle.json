@@ -16,7 +16,7 @@
 		"12"
 	],
 	"nozzle_temperature": [
-		"250"
+		"235"
 	],
 	"compatible_printers": [
 		"Anycubic Kobra 3 Max 0.4 nozzle"
@@ -58,10 +58,10 @@
 		"80"
 	],
 	"cool_plate_temp": [
-		"35"
+		"70"
 	],
 	"cool_plate_temp_initial_layer": [
-		"35"
+		"70"
 	],
 	"default_filament_colour": [
 		""
@@ -235,7 +235,7 @@
 		"0"
 	],
 	"nozzle_temperature_initial_layer": [
-		"260"
+		"235"
 	],
 	"nozzle_temperature_range_high": [
 		"270"

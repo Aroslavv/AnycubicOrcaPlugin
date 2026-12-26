@@ -31,7 +31,7 @@
 		"0"
 	],
 	"filament_density": [
-		"1.24"
+		"1.05"
 	],
 	"filament_deretraction_speed": [
 		"nil"
@@ -94,10 +94,10 @@
 		"0"
 	],
 	"hot_plate_temp": [
-		"100"
+		"90"
 	],
 	"hot_plate_temp_initial_layer": [
-		"100"
+		"90"
 	],
 	"nozzle_temperature_range_high": [
 		"280"
@@ -109,10 +109,10 @@
 		"100"
 	],
 	"textured_plate_temp": [
-		"100"
+		"90"
 	],
 	"textured_plate_temp_initial_layer": [
-		"100"
+		"90"
 	],
 	"compatible_printers": [
 		"Anycubic Kobra 3 Max V2 0.6 nozzle"

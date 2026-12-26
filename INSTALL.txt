@@ -1,4 +1,4 @@
-Anycubic OrcaSlicer Plugin 2.1.2 - installation guide (Windows)
+Anycubic OrcaSlicer Plugin 2.2.0 - installation guide (Windows)
 ===============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (with Python plugin support).
@@ -13,7 +13,7 @@ INSTALL
    - Cloud: click "Sign In with Browser" and sign in to your Anycubic account.
      When the browser asks to open the Anycubic link, click "Open" / "Allow".
      The sign-in completes automatically in OrcaSlicer.
-   - LAN: enable LAN Mode on the printer, then click "Scan LAN (SSDP)" or enter its IP.
+   - LAN: enable LAN Mode on the printer, then click "Scan LAN" or enter its IP.
 7. After the Cloud sign-in OrcaSlicer's own "Device" tab connects to your
    printer by itself. If you have several printers of the same model, choose one
    in the Workbench: "Anycubic Cloud" > "Cloud Printers" > "Select". The choice
@@ -32,6 +32,11 @@ What the installer does:
 - registers the acnext:// and acnextcn:// link handler in the registry (HKCU);
   this is what makes the Anycubic Cloud sign-in work
 - installs the Anycubic printer profiles and enables printer agents in OrcaSlicer
+- asks once whether to use the corrected Anycubic filament settings (e.g. PETG at
+  230 instead of 250 C) or OrcaSlicer's own; updates keep the answer. To change
+  it run: Install-AnycubicPlugin.bat -Filaments Orca   (or Anycubic)
+- before every install or update it copies ALL OrcaSlicer settings (your own
+  profiles too, only logs are left out) to %APPDATA%\OrcaSlicer_anycubic_backup\
 - on the FIRST install it backs up the previous settings (registry, profiles,
   OrcaSlicer.conf). Reinstalling or updating never overwrites that backup.
 - when updating it keeps the plugin settings and the Anycubic Cloud sign-in
@@ -46,3 +51,14 @@ UNINSTALL
    The plugin is removed and the registry, profiles and settings are restored
    to their state from before the first install. The saved Anycubic Cloud
    session is deleted as well.
+
+BACK TO THE SETTINGS FROM BEFORE THE PLUGIN
+Uninstalling keeps your own profiles and everything you changed since. To bring
+back all OrcaSlicer settings exactly as they were before the plugin was
+installed, close OrcaSlicer and double-click: Restore-OrcaSlicerBackup.bat
+- If the plugin was first installed by version 2.1.2 or older, there is no such
+  copy; the state from before the last update is restored instead.
+- The current settings are not deleted: they are moved to a "before-restore"
+  folder next to the copies.
+- The copies contain your sign-in data, so do not share them. You can delete
+  that folder when you no longer need it.

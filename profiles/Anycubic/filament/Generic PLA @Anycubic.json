@@ -31,5 +31,23 @@
 		"Anycubic Kobra 3 0.6 nozzle",
 		"Anycubic Kobra 3 0.8 nozzle",
 		"Anycubic Kobra 3 Max 0.4 nozzle"
+	],
+	"cool_plate_temp": [
+		"45"
+	],
+	"cool_plate_temp_initial_layer": [
+		"45"
+	],
+	"hot_plate_temp": [
+		"60"
+	],
+	"hot_plate_temp_initial_layer": [
+		"60"
+	],
+	"textured_plate_temp": [
+		"60"
+	],
+	"textured_plate_temp_initial_layer": [
+		"60"
 	]
 }

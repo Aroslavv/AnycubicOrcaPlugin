@@ -12,7 +12,7 @@ import os
 import tempfile
 from typing import Any, Dict
 
-__version__ = "2.1.2"
+__version__ = "2.2.0"
 
 from .cloud import (
     CAMERA_SNAPSHOT_HOST,

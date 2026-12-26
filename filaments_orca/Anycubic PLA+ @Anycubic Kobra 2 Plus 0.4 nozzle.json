@@ -1,0 +1,15 @@
+{
+	"type": "filament",
+	"name": "Anycubic PLA+ @Anycubic Kobra 2 Plus 0.4 nozzle",
+	"inherits": "Anycubic PLA @Anycubic Kobra 2 Plus 0.4 nozzle",
+	"from": "system",
+	"setting_id": "YTap21J28Yew7M3j",
+	"filament_id": "OFnmp6rt",
+	"instantiation": "true",
+	"filament_settings_id": [
+		"Anycubic PLA+ @Anycubic Kobra 2 Plus 0.4 nozzle"
+	],
+	"compatible_printers": [
+		"Anycubic Kobra 2 Plus 0.4 nozzle"
+	]
+}

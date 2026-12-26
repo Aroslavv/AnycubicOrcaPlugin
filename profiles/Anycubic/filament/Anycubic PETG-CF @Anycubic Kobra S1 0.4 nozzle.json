@@ -58,10 +58,10 @@
 		"80"
 	],
 	"cool_plate_temp": [
-		"0"
+		"70"
 	],
 	"cool_plate_temp_initial_layer": [
-		"0"
+		"70"
 	],
 	"default_filament_colour": [
 		""
@@ -85,13 +85,13 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"100"
+		"10"
 	],
 	"fan_max_speed": [
-		"100"
+		"60"
 	],
 	"fan_min_speed": [
-		"100"
+		"30"
 	],
 	"filament_adhesiveness_category": [
 		"400"
@@ -232,10 +232,10 @@
 		"0"
 	],
 	"nozzle_temperature": [
-		"205"
+		"240"
 	],
 	"nozzle_temperature_initial_layer": [
-		"215"
+		"240"
 	],
 	"nozzle_temperature_range_high": [
 		"270"
@@ -262,7 +262,7 @@
 		"1"
 	],
 	"slow_down_layer_time": [
-		"8"
+		"6"
 	],
 	"slow_down_min_speed": [
 		"20"

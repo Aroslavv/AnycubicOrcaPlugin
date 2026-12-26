@@ -65,5 +65,11 @@
 	],
 	"filament_z_hop_types": [
 		"Slope Lift"
+	],
+	"cool_plate_temp": [
+		"45"
+	],
+	"cool_plate_temp_initial_layer": [
+		"45"
 	]
 }

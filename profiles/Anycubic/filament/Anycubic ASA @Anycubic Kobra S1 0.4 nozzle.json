@@ -13,13 +13,13 @@
 		"Anycubic"
 	],
 	"filament_flow_ratio": [
-		"0.98"
+		"0.95"
 	],
 	"filament_max_volumetric_speed": [
-		"12"
+		"16"
 	],
 	"nozzle_temperature": [
-		"260"
+		"270"
 	],
 	"compatible_printers": [
 		"Anycubic Kobra S1 0.4 nozzle"
@@ -49,10 +49,10 @@
 		"70"
 	],
 	"cool_plate_temp": [
-		"100"
+		"0"
 	],
 	"cool_plate_temp_initial_layer": [
-		"100"
+		"0"
 	],
 	"default_filament_colour": [
 		""
@@ -73,10 +73,10 @@
 		"0"
 	],
 	"fan_cooling_layer_time": [
-		"35"
+		"30"
 	],
 	"fan_max_speed": [
-		"60"
+		"20"
 	],
 	"fan_min_speed": [
 		"10"
@@ -205,22 +205,22 @@
 		"100"
 	],
 	"nozzle_temperature_initial_layer": [
-		"260"
+		"270"
 	],
 	"nozzle_temperature_range_high": [
 		"280"
 	],
 	"nozzle_temperature_range_low": [
-		"240"
+		"250"
 	],
 	"overhang_fan_speed": [
-		"60"
+		"80"
 	],
 	"overhang_fan_threshold": [
 		"25%"
 	],
 	"pressure_advance": [
-		"0.045"
+		"0.04"
 	],
 	"reduce_fan_stop_start_freq": [
 		"1"
@@ -244,9 +244,9 @@
 		"100"
 	],
 	"textured_plate_temp": [
-		"100"
+		"110"
 	],
 	"textured_plate_temp_initial_layer": [
-		"100"
+		"110"
 	]
 }
