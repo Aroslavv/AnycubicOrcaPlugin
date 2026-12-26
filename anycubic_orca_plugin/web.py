@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import io
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,3 +74,29 @@ def http_open(req: urllib.request.Request, timeout: float = 15.0) -> Response:
             raise urllib.error.HTTPError(address, status, reason, got, io.BytesIO(body))
         return Response(status, got, body)
     raise urllib.error.URLError("Too many redirects")
+
+
+class PermissionGate:
+    """When a background task may try again after OrcaSlicer blocked it.
+
+    OrcaSlicer blocks the first try and asks the user meanwhile. After "Yes" the next try works; after "No" every try
+    asks again. So there are a few tries, further and further apart, and then none until the user does something.
+    """
+
+    WAITS = (3.0, 8.0, 20.0, 60.0)
+
+    def __init__(self) -> None:
+        self._denied, self._since = 0, 0.0
+
+    def denied(self) -> None:
+        self._denied, self._since = self._denied + 1, time.monotonic()
+
+    def allowed(self) -> None:
+        self._denied = 0
+
+    @property
+    def closed(self) -> bool:
+        return self._denied > len(self.WAITS)
+
+    def ready(self) -> bool:
+        return not self._denied or not self.closed and time.monotonic() - self._since >= self.WAITS[self._denied - 1]

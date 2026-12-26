@@ -144,6 +144,29 @@ def browser_launcher_executable() -> str:
     return "xdg-open"
 
 
+def browser_env() -> Optional[Dict[str, str]]:
+    """The environment for programs outside OrcaSlicer's AppImage, or None if there is nothing to change.
+
+    The AppImage points many variables (libraries, GTK and GIO modules, data folders) to its own files. A browser
+    started with them may crash or not start at all."""
+    root = os.environ.get("APPDIR", "").rstrip("/")
+    if not sys.platform.startswith("linux") or not root:
+        return None
+    env = {}
+    for name, value in os.environ.items():
+        if name in ("APPDIR", "APPIMAGE", "ARGV0", "OWD"):
+            continue
+        kept = [part for part in value.split(":") if part != root and not part.startswith(root + "/")]
+        if kept != value.split(":"):
+            value = ":".join(kept)
+            if not value:
+                continue
+        elif not value and name.startswith("GST_"):  # set empty by the AppImage: "no system plugins"
+            continue
+        env[name] = value
+    return env
+
+
 def open_url_in_browser(url: str) -> None:
     """Open an http(s) URL in the user's default system browser."""
     clean = (url or "").strip()
@@ -155,7 +178,7 @@ def open_url_in_browser(url: str) -> None:
         # instead of prompting for every unique command line.
         subprocess.Popen(f'"{exe}" url.dll,FileProtocolHandler "{clean}"', executable=exe)
     else:
-        subprocess.Popen([exe, clean], executable=exe)
+        subprocess.Popen([exe, clean], executable=exe, env=browser_env(), start_new_session=True)
 
 
 class OAuthCallbackServer:
@@ -480,6 +503,7 @@ class AnycubicCloudClient:
         self._properties_changed_until = 0.0
         self.api_version = api_version
         self.expired = False  # the server no longer accepts the saved sign-in
+        self.gate = web.PermissionGate()  # for requests made in the background
         self.on_expired_change: Optional[Callable[[], None]] = None
 
     def _set_expired(self, expired: bool) -> None:
@@ -556,7 +580,9 @@ class AnycubicCloudClient:
             with web.http_open(req, timeout=self.timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 status = getattr(resp, "status", 200)
+            self.gate.allowed()
         except urllib.error.HTTPError as exc:
+            self.gate.allowed()
             err_body = exc.read().decode("utf-8", errors="replace")
             cloud_log(f"HTTP ERROR {exc.code} on {path}: {err_body[:240]}")
             raise AnycubicCloudError(
@@ -564,9 +590,10 @@ class AnycubicCloudClient:
                 status=exc.code,
             ) from exc
         except PermissionError as exc:
-            cloud_log(f"PERMISSION ERROR on {url}: {exc}")
+            self.gate.denied()
+            cloud_log(f"PERMISSION ERROR on {self.base_url}{path}: {exc}")
             raise AnycubicCloudError(
-                f"OrcaSlicer blocked network access to {url}. Approve the permission prompt and retry: {exc}"
+                f"OrcaSlicer blocked network access to {self.base_url}. Approve the permission prompt and try again: {exc}"
             ) from exc
         except Exception as exc:
             cloud_log(f"NETWORK ERROR on {path}: {exc}")
@@ -2077,6 +2104,14 @@ class AnycubicCloudSession:
                                        self._on_live_report, self._on_live_change, cloud_log)
             self._live.start()
 
+    def start_camera(self) -> bool:
+        """Printers with the older (AWS) camera send a picture only after this order. Needs the live connection."""
+        with self._lock:
+            live = self._live
+        sent = live is not None and live.start_camera()
+        cloud_log(f"Camera start order for printer #{self.printer_id}: {'sent' if sent else 'not sent, no live connection'}")
+        return sent
+
     def _on_live_change(self, connected: bool) -> None:
         cloud_log(f"Live status of printer #{self.printer_id}: {'on' if connected else 'off'}")
         with self._lock:
@@ -2200,6 +2235,9 @@ class AnycubicCloudSession:
     def _loop(self) -> None:
         failures = 0
         while not self._stop.is_set():
+            if not self.client.gate.ready():
+                self._stop.wait(1.0)
+                continue
             try:
                 self.poll_once()
                 failures = 0
@@ -2214,7 +2252,8 @@ class AnycubicCloudSession:
                 # One lost request is normal; an expired sign-in or a lasting outage must not look connected
                 if failures == 3 or (failures == 1 and getattr(exc, "code", None) == AUTH_EXPIRED_CODE):
                     self._mark_unreachable(str(exc))
-            self._stop.wait(self.poll_interval)
+            if self.client.gate.ready():
+                self._stop.wait(self.poll_interval)
             if self.client.expired:
                 self._pause_until_signed_in()
 

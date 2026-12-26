@@ -6,6 +6,7 @@ import base64
 import hashlib
 import http.server
 import json
+import pathlib
 import re
 import threading
 import time
@@ -53,8 +54,8 @@ except ImportError:  # Allows importing & unit-testing outside embedded OrcaSlic
             self._cfg = cfg
             return True
 
-from . import tag_rules
-from .camera_player import CAMERA_PLAYER_HTML
+from . import tag_rules, web
+from .camera_player import CAMERA_PLAYER_HTML, PLAYER_SCRIPTS
 from .cloud import (
     CLOUD_COMMANDS,
     assist_option,
@@ -107,6 +108,9 @@ _IDLE_CAMERA_JPEG = base64.b64decode(
 
 
 CLOUD_HOST = "cloud.anycubic.com"  # what OrcaSlicer gets as the "address" of a Cloud printer
+
+
+_JS_DIR = pathlib.Path(__file__).resolve().parent / "_vendor" / "js"
 
 
 class CameraSnapshotServer:
@@ -178,6 +182,18 @@ class CameraSnapshotServer:
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))
                     self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    try:
+                        self.wfile.write(body)
+                    except Exception:
+                        pass
+                    return
+                if path in PLAYER_SCRIPTS:
+                    body = (_JS_DIR / PLAYER_SCRIPTS[path]).read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/javascript; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "max-age=86400")
                     self.end_headers()
                     try:
                         self.wfile.write(body)
@@ -369,7 +385,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.2.92"
+    AGENT_VERSION = "2.3.0"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -1275,9 +1291,17 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     def _discovery_worker(self) -> None:
         cloud_poll_tick = 0
+        gate = web.PermissionGate()
         while not self._discovery_stop.is_set():
             try:
-                found = discover_printers_ssdp(timeout=2.0)
+                if not gate.ready():
+                    raise PermissionError
+                try:
+                    found = discover_printers_ssdp(timeout=2.0)
+                except PermissionError:
+                    gate.denied()
+                    raise
+                gate.allowed()
                 for p in found:
                     if self._on_ssdp_msg_fn:
                         msg = {
@@ -1306,6 +1330,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
                     if client.expired:  # asking again is pointless until the user signs in or reconnects
                         if cached:
                             self._announce_cloud_printers_to_orca(cached)
+                    elif not client.gate.ready():
+                        pass
                     elif not cached or (cloud_poll_tick % 5 == 0):
                         cached = client.list_printers()
                         self.update_cached_cloud_printers(cached)

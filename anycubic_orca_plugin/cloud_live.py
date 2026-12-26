@@ -1,7 +1,8 @@
 """Live reports of a Cloud printer over Anycubic's MQTT broker.
 
 The REST API returns the Cloud's own copy of the printer state, which can be old (the ACE slots above all). The
-printer itself reports to this broker. The connection only listens: every command still goes through the REST API.
+printer itself reports to this broker. The connection listens; its only order starts the older (AWS) camera. Every other
+command goes through the REST API.
 
 The login formula and the order that makes a printer report its ACE were documented by the projects
 mister-dhruv/anycubic-plugin (MIT), cathome1/OrcaCubic (MIT) and bloodf/kobracontrol (GPL-3.0).
@@ -20,6 +21,7 @@ import ssl
 import sys
 import threading
 import time
+import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _VENDOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
@@ -31,6 +33,7 @@ import paho.mqtt.client as mqtt  # noqa: E402
 LIVE_HOST = "mqtt-universe.anycubic.com"
 LIVE_PORT = 8883
 LIVE_TOPIC = "anycubic/anycubicCloud/v1/+/public/{machine_type}/{key}/#"
+VIDEO_TOPIC = "anycubic/anycubicCloud/v1/web/printer/{machine_type}/{key}/video"
 # Client kinds the broker was seen to accept. All are tried once, then the live connection waits for a new sign-in.
 LOGIN_KINDS = ("pcf", "slicer")
 
@@ -175,6 +178,8 @@ class CloudLiveLink:
     ) -> None:
         self._token, self._get_email = token, get_email
         self._topic = LIVE_TOPIC.format(machine_type=machine_type, key=key)
+        self._video_topic = VIDEO_TOPIC.format(machine_type=machine_type, key=key)
+        self._client: Optional[mqtt.Client] = None
         self._on_report, self._on_change, self._log = on_report, on_change, log
         self._stop = threading.Event()
         self._refused = False
@@ -185,6 +190,17 @@ class CloudLiveLink:
 
     def stop(self) -> None:
         self._stop.set()
+
+    def start_camera(self) -> bool:
+        client = self._client
+        if client is None or not self.connected:
+            return False
+        order = {"type": "video", "action": "startCapture", "timestamp": int(time.time() * 1000),
+                 "msgid": str(uuid.uuid4()), "data": None}
+        try:
+            return client.publish(self._video_topic, json.dumps(order), qos=1).rc == mqtt.MQTT_ERR_SUCCESS
+        except (OSError, ValueError):
+            return False
 
     def _set_connected(self, connected: bool) -> None:
         if connected != self.connected:
@@ -219,9 +235,11 @@ class CloudLiveLink:
         client.on_connect, client.on_message = self._on_connect, self._on_message
         try:
             client.connect(LIVE_HOST, LIVE_PORT, 45)
+            self._client = client
             while not self._stop.is_set() and client.loop(1.0) == mqtt.MQTT_ERR_SUCCESS:
                 pass
         finally:
+            self._client = None
             self._set_connected(False)
             try:
                 client.disconnect()

@@ -208,6 +208,8 @@ def discover_printers_ssdp(timeout: float = 2.5) -> List[Dict[str, Any]]:
             ).encode("ascii")
             try:
                 sock.sendto(packet, ("239.255.255.250", 1900))
+            except PermissionError:
+                raise
             except OSError:
                 pass
 
@@ -361,7 +363,16 @@ class AnycubicLanSession:
             except Exception:
                 pass
 
+    def _wait_for_permission(self, gate: web.PermissionGate) -> None:
+        gate.denied()
+        if self.on_connect_cb:
+            hint = "click Connect to try again" if gate.closed else "approve the permission prompt"
+            self.on_connect_cb(False, self.device_id or self.ip, f"OrcaSlicer blocked the connection to {self.ip}: {hint}.")
+        while not gate.ready() and not self._stop_event.wait(0.5):
+            pass
+
     def _run_loop(self) -> None:
+        gate = web.PermissionGate()
         while not self._stop_event.is_set():
             try:
                 info, creds = fetch_lan_credentials(self.ip, timeout=4.0)
@@ -374,6 +385,9 @@ class AnycubicLanSession:
                     self.telemetry["device_id"] = self.device_id
                     self.telemetry["firmware"] = str(info.get("firmwareVersion") or info.get("version") or "")
                     self.telemetry["cn"] = str(info.get("cn") or "")
+            except PermissionError:
+                self._wait_for_permission(gate)
+                continue
             except Exception as exc:
                 if self.on_connect_cb:
                     self.on_connect_cb(False, self.device_id or self.ip, str(exc))
@@ -396,10 +410,15 @@ class AnycubicLanSession:
                 with self._lock:
                     self._mqtt = client
                 client.connect(self.ip, PRINTER_MQTT_PORT, 60)
+                gate.allowed()
                 client.loop_start()
 
                 while not self._stop_event.wait(2.5):
                     self.query_all()
+            except PermissionError:
+                with self._lock:
+                    self.telemetry["connected"] = False
+                self._wait_for_permission(gate)
             except Exception as exc:
                 with self._lock:
                     self.telemetry["connected"] = False

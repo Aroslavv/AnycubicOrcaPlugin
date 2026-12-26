@@ -1,4 +1,4 @@
-Anycubic OrcaSlicer Plugin 2.2.92 - installation guide (Linux)
+Anycubic OrcaSlicer Plugin 2.3.0 - installation guide (Linux)
 =============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (AppImage or Flatpak), python3.
@@ -8,8 +8,8 @@ INSTALL
 2. Extract the whole ZIP archive to any folder and open a terminal there.
 3. Run (without sudo):  sh install-linux.sh
 4. Start OrcaSlicer and accept the plugin permission prompt.
-   OrcaSlicer 2.5.4 may ask again about the "open" event, and once more about
-   the xdg-open command with the full sign-in address when you first sign in.
+   OrcaSlicer 2.5.4 may ask once more about the xdg-open command with the full
+   sign-in address when you first sign in.
 5. Select your Anycubic printer (on the first start the setup wizard asks for
    it) and open the "Anycubic Workbench" tab:
    - Cloud: click "Sign In with Browser". When the browser asks to open the

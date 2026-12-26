@@ -7,3 +7,4 @@
 INSTALL-LINUX.txt text eol=lf
 *.stl binary
 *.png binary
+anycubic_orca_plugin/_vendor/js/*.js -text

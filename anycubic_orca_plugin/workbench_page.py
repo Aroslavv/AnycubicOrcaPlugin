@@ -871,15 +871,36 @@ window.addEventListener('message', (ev) => {
   if (msg.type === 'status') {
     setCamButtonsState('connecting', 'Connecting...');
     showCamOverlay(msg.title || 'Connecting...', msg.hint || '');
+    if (frame) frame.style.display = 'block'; // under the message: some web views load no video in a hidden frame
   } else if (msg.type === 'live') {
     el('camOverlay').style.display = 'none';
     if (frame) frame.style.display = 'block';
+    camLiveSince = Date.now();
     setCamButtonsState('live', msg.label || 'LIVE');
   } else if (msg.type === 'error') {
-    setCamButtonsState('error', 'Error');
-    showCamOverlay(msg.title || 'Camera failed', msg.hint || 'Could not play camera stream.');
+    cameraFailed(msg.title || 'Camera failed', msg.hint || 'Could not play camera stream.', msg.retry !== false);
   }
 });
+
+// The picture broke off or never came: try again a few times, each time with new access data.
+const CAM_RETRY_MS = [2000, 5000, 10000];
+let camRetries = 0;
+let camRetryTimer = null;
+let camLiveSince = 0;
+function cameraFailed(title, hint, retry) {
+  if (camLiveSince && Date.now() - camLiveSince > 60000) camRetries = 0;
+  camLiveSince = 0;
+  clearTimeout(camRetryTimer);
+  if (!retry || camRetries >= CAM_RETRY_MS.length) {
+    setCamButtonsState('error', 'Error');
+    showCamOverlay(title, retry ? `${hint} Click Play to try again.` : hint);
+    return;
+  }
+  const wait = CAM_RETRY_MS[camRetries++];
+  setCamButtonsState('connecting', 'Reconnecting...');
+  showCamOverlay(title, `${hint} Trying again (${camRetries} of ${CAM_RETRY_MS.length})...`);
+  camRetryTimer = setTimeout(() => { if (camActive) startCamera(true); }, wait);
+}
 
 function renderCustomCameraUrl(url) {
   teardownActivePlayers();
@@ -933,8 +954,10 @@ function renderCustomCameraUrl(url) {
   vid.play().catch(() => {});
 }
 
-function startCamera() {
+function startCamera(again) {
   camActive = true;
+  clearTimeout(camRetryTimer);
+  if (!again) { camRetries = 0; camLiveSince = 0; }
   const seq = ++camSessionSeq;
   teardownActivePlayers();
   if (customCamUrl) {
@@ -947,6 +970,7 @@ function startCamera() {
 }
 function stopCamera() {
   camActive = false;
+  clearTimeout(camRetryTimer);
   camSessionSeq++;
   teardownActivePlayers();
   send('camera_stop');
@@ -1606,8 +1630,7 @@ function handleMessage(msg) {
     }
   } else if (msg.type === 'camera_error') {
     if (!camActive) return;
-    setCamButtonsState('error', 'Error');
-    showCamOverlay('Camera unavailable', String(msg.message || 'Could not start camera stream.'));
+    cameraFailed('Camera unavailable', String(msg.message || 'Could not start camera stream.'), camRetries > 0);
   } else if (msg.type === 'camera_command') {
     if (msg.command === 'play' && !camActive) startCamera();
     else if (msg.command === 'stop' && camActive) stopCamera();
@@ -2159,6 +2182,9 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
                 def _start_cloud_cam() -> None:
                     try:
                         creds = client.get_camera_credentials(pid)
+                        csess = agent.get_cloud_session()
+                        if creds.get("provider") == "aws_kvs" and csess is not None and csess.printer_id == pid:
+                            csess.start_camera()
                         self.post_message({
                             "type": "camera_stream_config",
                             "mode": "cloud_webrtc",

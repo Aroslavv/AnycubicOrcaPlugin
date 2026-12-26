@@ -1,5 +1,8 @@
 """Self-contained Secure-Context (http://127.0.0.1) HTML5 camera player for Anycubic Cloud WebRTC & LAN FLV."""
 
+# Address on the plugin's own server: file in _vendor/js
+PLAYER_SCRIPTS = {"/js/agora.js": "agora-rtc-sdk-ng-4.22.0.js", "/js/flv.js": "flv-1.6.2.min.js"}
+
 CAMERA_PLAYER_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -66,8 +69,43 @@ function startFrameForwarder() {
   }, 380);
 }
 
+// Shows the picture only when a frame has arrived, and gives up when none comes or the picture stands still.
+const FIRST_FRAME_MS = 30000;
+const STALL_MS = 15000;
+let watchTimer = null;
+function fail(title, hint, retry = true) {
+  teardown();
+  notifyParent('error', { title, hint, retry });
+}
+function watchPicture(label) {
+  let live = false;
+  let position = -1;
+  let since = Date.now();
+  watchTimer = setInterval(() => {
+    const now = Date.now();
+    if (!live) {
+      if (vid.readyState >= 2 && vid.videoWidth) {
+        live = true;
+        since = now;
+        notifyParent('live', { label });
+        startFrameForwarder();
+      } else if (now - since > FIRST_FRAME_MS) {
+        fail('No camera picture', 'The printer sent no picture. Close the camera in other programs and check that the printer is online.');
+      }
+      return;
+    }
+    if (vid.currentTime !== position || vid.paused || document.hidden) {
+      position = vid.currentTime;
+      since = now;
+    } else if (now - since > STALL_MS) {
+      fail('Camera picture stopped', 'The printer stopped sending the picture.');
+    }
+  }, 250);
+}
+
 function teardown() {
   sessionSeq++;
+  if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
   stopFrameForwarder();
   if (kvsWs) {
     try { kvsWs.onopen = kvsWs.onmessage = kvsWs.onerror = kvsWs.onclose = null; kvsWs.close(); } catch (_) {}
@@ -233,14 +271,10 @@ async function startAwsKvsWebRtc(creds, seq) {
     const stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
     vid.srcObject = stream;
     vid.play().catch(() => {});
-    notifyParent('live', { label: 'LIVE (Cloud)' });
-    startFrameForwarder();
   };
   pc.onconnectionstatechange = () => {
     if (seq !== sessionSeq) return;
-    if (pc.connectionState === 'failed') {
-      notifyParent('error', { title: 'Cloud WebRTC failed', hint: 'Click Stop and Play to retry.' });
-    }
+    if (pc.connectionState === 'failed') fail('Camera connection lost', 'The connection to the printer broke off.');
   };
   let remoteDescSet = false;
   const pendingCandidates = [];
@@ -258,7 +292,7 @@ async function startAwsKvsWebRtc(creds, seq) {
       await pc.setLocalDescription(offer);
       ws.send(JSON.stringify({ action: 'SDP_OFFER', messagePayload: btoa(JSON.stringify(pc.localDescription)) }));
     } catch (err) {
-      notifyParent('error', { title: 'WebRTC Offer failed', hint: String(err && err.message || err) });
+      if (seq === sessionSeq) fail('Camera failed', String(err && err.message || err));
     }
   };
   ws.onmessage = async (ev) => {
@@ -281,13 +315,13 @@ async function startAwsKvsWebRtc(creds, seq) {
   };
   ws.onerror = () => {
     if (seq !== sessionSeq) return;
-    notifyParent('error', { title: 'Signaling error', hint: 'Could not connect to Anycubic Cloud signaling channel.' });
+    if (!remoteDescSet) fail('Camera failed', 'Could not reach the camera service.');
   };
 }
 
 async function startAgoraCloudRtc(creds, seq) {
   notifyParent('status', { state: 'connecting', title: 'Loading Agora WebRTC...', hint: 'Initializing Shengwang/Agora cloud camera...' });
-  const AgoraRTC = await loadScript('https://download.agora.io/sdk/release/AgoraRTC_N-4.22.0.js', 'AgoraRTC');
+  const AgoraRTC = await loadScript('/js/agora.js', 'AgoraRTC');
   if (seq !== sessionSeq) return;
   AgoraRTC.setLogLevel(4);
   const client = AgoraRTC.createClient({ mode: 'live', codec: 'h264', role: 'host' });
@@ -312,24 +346,45 @@ async function startAgoraCloudRtc(creds, seq) {
       await client.setEncryptionConfig(encMode, String(creds.encryption_key), salt);
     }
   }
+  let cameraUid = null;
   client.on('user-published', async (user, mediaType) => {
     if (seq !== sessionSeq) return;
-    await client.subscribe(user, mediaType);
+    try {
+      await client.subscribe(user, mediaType);
+    } catch (err) {
+      if (seq === sessionSeq && mediaType === 'video') fail('Camera failed', String(err && err.message || err));
+      return;
+    }
+    if (seq !== sessionSeq) return;
     if (mediaType === 'video' && user.videoTrack) {
       vid.srcObject = new MediaStream([user.videoTrack.getMediaStreamTrack()]);
       vid.play().catch(() => {});
-      notifyParent('live', { label: 'LIVE (Cloud)' });
-      startFrameForwarder();
+      cameraUid = user.uid;
     }
+  });
+  client.on('user-unpublished', (user, mediaType) => {
+    if (seq === sessionSeq && mediaType === 'video' && user.uid === cameraUid) fail('Camera picture stopped', 'The printer stopped the camera.');
+  });
+  client.on('user-left', (user) => {
+    if (seq === sessionSeq && user.uid === cameraUid) fail('Camera picture stopped', 'The printer left the camera channel.');
+  });
+  client.on('token-privilege-did-expire', () => {
+    if (seq === sessionSeq) fail('Camera access expired', 'The camera needs new access data.');
+  });
+  client.on('connection-state-change', (state) => {
+    if (seq === sessionSeq && state === 'DISCONNECTED') fail('Camera connection lost', 'The connection to the camera service broke off.');
   });
   await client.join(creds.appid, creds.channel, creds.rtc_token || null, creds.client_uid || null);
 }
 
 async function startLanFlvStream(url, seq) {
   notifyParent('status', { state: 'connecting', title: 'Connecting to LAN Camera...', hint: url });
-  const flvjs = await loadScript('https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js', 'flvjs');
+  const flvjs = await loadScript('/js/flv.js', 'flvjs');
   if (seq !== sessionSeq) return;
-  if (!flvjs.isSupported()) throw new Error('MSE / HTTP-FLV is not supported');
+  if (!flvjs.isSupported()) {
+    fail('LAN camera not supported', 'This system cannot play H.264 video in OrcaSlicer. On Linux, installing the GStreamer plugins (gst-libav) may help.', false);
+    return;
+  }
   flvPlayer = flvjs.createPlayer(
     { type: 'flv', isLive: true, url, cors: true, hasAudio: false },
     { enableWorker: false, enableStashBuffer: false, stashInitialSize: 128, autoCleanupSourceBuffer: true }
@@ -337,12 +392,13 @@ async function startLanFlvStream(url, seq) {
   flvPlayer.attachMediaElement(vid);
   flvPlayer.on(flvjs.Events.ERROR, (errType, errDetail) => {
     if (seq !== sessionSeq) return;
-    notifyParent('error', { title: 'LAN FLV stream error', hint: `${errType}: ${errDetail}` });
+    fail('LAN camera failed', `${errType}: ${errDetail}.`);
+  });
+  flvPlayer.on(flvjs.Events.LOADING_COMPLETE, () => {
+    if (seq === sessionSeq) fail('Camera picture stopped', 'The printer closed the stream.');
   });
   flvPlayer.load();
   await flvPlayer.play();
-  notifyParent('live', { label: 'LIVE (LAN)' });
-  startFrameForwarder();
 }
 
 window.addEventListener('message', (ev) => {
@@ -355,12 +411,17 @@ window.addEventListener('message', (ev) => {
   if (msg.action === 'play') {
     teardown();
     const seq = sessionSeq;
+    if (msg.mode === 'cloud_webrtc' && typeof RTCPeerConnection === 'undefined') {
+      fail('Cloud camera not supported', 'OrcaSlicer\'s web view has no WebRTC on this system (usual on Linux). Use LAN Mode or the Anycubic app for the camera.', false);
+      return;
+    }
+    watchPicture(msg.mode === 'cloud_webrtc' ? 'LIVE (Cloud)' : 'LIVE (LAN)');
     const p = msg.mode === 'cloud_webrtc'
       ? (msg.creds && msg.creds.provider === 'agora' ? startAgoraCloudRtc(msg.creds, seq) : startAwsKvsWebRtc(msg.creds, seq))
       : startLanFlvStream(msg.url, seq);
     p.catch((err) => {
       if (seq !== sessionSeq) return;
-      notifyParent('error', { title: 'Camera failed', hint: String(err && err.message || err) });
+      fail('Camera failed', String(err && err.message || err));
     });
   }
 });
