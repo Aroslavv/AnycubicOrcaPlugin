@@ -37,6 +37,11 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+try:
+    from .tag_rules import find_rule, slot_details
+except ImportError:  # run as a script
+    from tag_rules import find_rule, slot_details
+
 
 _CLOUD_LOG_LOCK = threading.Lock()
 _CLOUD_LOG_RING: deque[str] = deque(maxlen=120)
@@ -1483,6 +1488,14 @@ def orca_filament(mat: str) -> Tuple[str, str]:
     return name, _ORCA_FILAMENTS["PLA"][1]
 
 
+def slot_filament(slot: Dict[str, Any]) -> Tuple[str, str]:
+    """Like orca_filament, but the user's table (tag_rules) comes first."""
+    rule = find_rule(slot)
+    if rule is not None:
+        return rule["filament_type"], rule["filament_id"]
+    return orca_filament(str(slot.get("type") or ""))
+
+
 _LOGGED_DETAIL_SCHEMA_PIDS: set[int] = set()
 
 
@@ -1616,6 +1629,7 @@ def normalize_cloud_telemetry(
                     "brand": _first_str([s], ("brand", "brand_name"), "Anycubic"),
                     "loaded": (slot_idx == loaded_slot) or bool(s.get("loaded")),
                     "available": mat not in ("", "?") and _first_int([s], ("status",), 6) not in (0, 4),
+                    **slot_details(s, mat, col),
                 })
 
     # External spool shelf
@@ -1783,7 +1797,7 @@ def cloud_telemetry_to_orca_push_status(snap: Dict[str, Any]) -> Dict[str, Any]:
     for f in snap.get("filaments") or []:
         col_hex = str(f.get("color") or "#afafaf").lstrip("#")[:6].upper() + "FF"
         mat_type = str(f.get("type") or "PLA").strip() or "PLA"
-        orca_type, info_idx = orca_filament(mat_type)
+        orca_type, info_idx = slot_filament({**f, "type": mat_type})
         bed_t = "75" if "PETG" in mat_type.upper() else ("100" if ("ABS" in mat_type.upper() or "ASA" in mat_type.upper()) else "60")
         if f.get("source") == "external":
             ext_tray = {

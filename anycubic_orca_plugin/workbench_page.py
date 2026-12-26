@@ -29,6 +29,7 @@ from .cloud import (
 from .printer_agent import get_active_agent
 from .printer_profiles import ProfileError
 from .protocol import discover_printers_ssdp
+from .tag_rules import get_rules, list_filaments
 
 
 MAX_CLOUD_UPLOAD_BYTES = 150 * 1024 * 1024  # 150 MB safety cap
@@ -411,6 +412,32 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
           </div>
         </div>
         <div id="dryStatus" class="muted"></div>
+      </section>
+
+      <!-- RFID tags: which OrcaSlicer filament belongs to a slot -->
+      <section class="card">
+        <h2><span>RFID Tags / Filament Assignment</span>
+          <span class="row">
+            <button onclick="copySlotReport()" title="Copy what the printer reports about the slots, to send it with a problem report">Copy slot report</button>
+            <button onclick="openTagForm({})">Add</button>
+          </span>
+        </h2>
+        <div class="muted">Choose which OrcaSlicer filament is used for a tag SKU, or for a material and color. Slots without an entry are matched by material.</div>
+        <div id="tagForm" class="divider" style="display:flex; flex-direction:column; gap:8px;" hidden>
+          <div class="row">
+            <input id="tagSku" placeholder="SKU (e.g. AHPLLB-103)" maxlength="80" style="width:170px" />
+            <input id="tagMaterial" placeholder="Material (e.g. PLA)" maxlength="80" style="width:140px" />
+            <label class="muted"><input id="tagUseColor" type="checkbox" /> Only this color</label>
+            <input id="tagColor" type="color" value="#ffffff" style="width:44px; padding:2px;" oninput="el('tagUseColor').checked = true" />
+          </div>
+          <div class="row">
+            <select id="tagProfile" style="max-width:260px;"><option value="">Loading filaments...</option></select>
+            <button class="primary" onclick="saveTagRule()">Save</button>
+            <button onclick="closeTagForm()">Cancel</button>
+          </div>
+          <div class="muted">The list shows filaments for the printer selected in OrcaSlicer. OrcaSlicer cannot select a profile that is based on another one, so of your own profiles only filaments made with "Create Filament" are listed.</div>
+        </div>
+        <div id="tagRules" class="file-list"><div class="muted">No entries yet.</div></div>
       </section>
 
       <!-- Temperatures & Aux -->
@@ -1255,10 +1282,13 @@ function renderTelemetry(t) {
       return `<div class="slot" style="border-top:4px solid ${col} !important;">
         <div class="slot-head"><span class="swatch" style="background-color:${col} !important;"></span><span>${escHtml(title)}</span>${s.loaded ? '<span class="pill ok" style="margin-left:auto;">Loaded</span>' : ''}</div>
         <div class="muted"><b>${escHtml(s.type || '?')}</b> &middot; ${escHtml(s.brand || 'Anycubic')} &middot; <code>${col.toUpperCase()}</code></div>
+        ${s.sku ? `<div class="muted">SKU: <code>${escHtml(s.sku)}</code></div>` : ''}
+        ${s.profile ? `<div class="muted">Filament: <b>${escHtml(s.profile)}</b></div>` : ''}
         ${isCloud && s.source === 'external' ? '' : `<div class="row">
           <button data-req="notprinting" data-lock="${noFeed}" onclick='ctrl("feed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}, type:${jsArg(s.type)}})'>Feed</button>
           <button data-req="notprinting" data-lock="${noRetract}" onclick='ctrl("unfeed", {box_id:${Number(s.box_id)}, slot:${Number(s.box_slot)}})'>Retract</button>
         </div>`}
+        ${s.source !== 'external' && s.available !== false ? `<div class="row"><button onclick='openTagForm(${jsArg(slotRule(s))})'>Assign filament</button></div>` : ''}
       </div>`;
     }).join('');
   }
@@ -1290,6 +1320,68 @@ function renderTelemetry(t) {
   }
   if (printerChanged && cloudPrinters.length) renderCloudPrinters();
   refreshControls();
+}
+
+// --- RFID tags / filament assignment ---
+let tagRules = [];
+let tagFilaments = [];
+let tagEdited = null;
+let tagWanted = '';
+function slotRule(s) {
+  return { sku: s.sku || '', material: s.sku ? '' : (s.type || ''), color: s.color || '' };
+}
+function openTagForm(rule, edited = null) {
+  tagEdited = edited;
+  tagWanted = rule.filament_id || '';
+  el('tagSku').value = rule.sku || '';
+  el('tagMaterial').value = rule.material || '';
+  el('tagUseColor').checked = Boolean(rule.color);
+  el('tagColor').value = String(rule.color || '#ffffff').slice(0, 7).toLowerCase();
+  el('tagForm').hidden = false;
+  el('tagForm').style.display = 'flex';
+  el('tagForm').scrollIntoView({ block: 'nearest' });
+  send('tag_filaments');
+}
+function closeTagForm() {
+  tagEdited = null;
+  el('tagForm').hidden = true;
+  el('tagForm').style.display = 'none';
+}
+function renderTagFilaments() {
+  // An edited entry may use a filament that does not suit the printer selected now
+  const kept = tagEdited && !tagFilaments.some((f) => f.filament_id === tagEdited.filament_id) ? [tagEdited] : [];
+  const list = kept.concat(tagFilaments);
+  el('tagProfile').innerHTML = `<option value="">${list.length ? 'Choose a filament...' : 'No filaments found'}</option>` +
+    list.map((f) => `<option value="${escHtml(f.filament_id)}">${escHtml(f.profile)} (${escHtml(f.filament_type)})</option>`).join('');
+  el('tagProfile').value = tagWanted;
+}
+function saveTagRule() {
+  const id = el('tagProfile').value;
+  const f = tagFilaments.find((x) => x.filament_id === id) || (tagEdited && tagEdited.filament_id === id ? tagEdited : null);
+  if (!f) { toast('Choose a filament.'); return; }
+  const rule = {
+    sku: el('tagSku').value.trim(), material: el('tagMaterial').value.trim(),
+    color: el('tagUseColor').checked ? el('tagColor').value : '',
+    profile: f.profile, filament_id: f.filament_id, filament_type: f.filament_type,
+  };
+  if (!rule.sku && !rule.material) { toast('Enter a SKU or a material.'); return; }
+  send('tag_rule_save', { rule, replaces: tagEdited });
+}
+function renderTagRules() {
+  el('tagRules').innerHTML = tagRules.length ? tagRules.map((r, i) => {
+    const when = [r.sku, r.material].filter(Boolean).map((x) => `<code>${escHtml(x)}</code>`).join(' + ');
+    const col = r.color ? `<span class="swatch" style="display:inline-block; vertical-align:middle; background-color:${escHtml(r.color)} !important;"></span> <code>${escHtml(r.color)}</code>` : 'any color';
+    return `<div class="file-item"><span>${when} &middot; ${col} &rarr; <b>${escHtml(r.profile)}</b></span><span class="row">
+      <button onclick="openTagForm(tagRules[${i}], tagRules[${i}])">Edit</button>
+      <button class="danger" onclick="send('tag_rule_delete', { rule: tagRules[${i}] })">Del</button>
+    </span></div>`;
+  }).join('') : '<div class="muted">No entries yet.</div>';
+}
+function copySlotReport() {
+  const t = lastTelemetry;
+  const slots = (t.filaments || []).filter((s) => s.raw).map((s) => ({ ace: s.box_id + 1, slot: s.box_slot + 1, assigned: s.profile || '', reported: s.raw }));
+  if (!slots.length) { toast('No ACE slots reported yet.'); return; }
+  copyText(JSON.stringify({ plugin: '@PLUGIN_VERSION@', mode: t.connection_mode === 'cloud' ? 'cloud' : 'lan', model: t.model || '', firmware: t.firmware || '', slots }, null, 2), 'Slot report copied.');
 }
 
 function renderCloudPrinters() {
@@ -1345,6 +1437,13 @@ function handleMessage(msg) {
     customCamUrl = String(msg.custom_camera_url || '').trim();
     el('camUrlInput').value = customCamUrl;
     refreshControls();
+  } else if (msg.type === 'tag_rules') {
+    tagRules = msg.rules || [];
+    renderTagRules();
+    if (msg.saved) closeTagForm();
+  } else if (msg.type === 'tag_filaments') {
+    tagFilaments = msg.filaments || [];
+    renderTagFilaments();
   } else if (msg.type === 'print_defaults') {
     if (el('defVibCali')) el('defVibCali').checked = Boolean(msg.vibration_compensation);
     if (el('defAiDetect')) el('defAiDetect').checked = Boolean(msg.ai_detect);
@@ -1543,6 +1642,7 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             self.post_message({"type": "oauth_url", "url": build_oauth_login_url(cstate.get("region", "en"))})
             self.post_message({"type": "camera_config", "custom_camera_url": agent.get_custom_camera_url()})
             self.post_message({"type": "print_defaults", **agent.get_print_defaults()})
+            self.post_message({"type": "tag_rules", "rules": get_rules()})
             self.post_message({"type": "cloud_logs", "lines": get_cloud_logs()})
             if action == "init" and agent.consume_pending_device_play():
                 self.post_message({"type": "camera_command", "command": "play"})
@@ -1583,6 +1683,25 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             )
             self.post_message({"type": "print_defaults", **res})
             self.post_message({"type": "toast", "message": "Saved extra Anycubic Print Plate options."})
+            return
+
+        if action == "tag_filaments":
+            try:
+                found = list_filaments()
+            except Exception as exc:
+                found = []
+                self.post_message({"type": "toast", "message": f"The filament list could not be read: {exc}"})
+            self.post_message({"type": "tag_filaments", "filaments": found})
+            return
+
+        if action in ("tag_rule_save", "tag_rule_delete"):
+            saving = action == "tag_rule_save"
+            try:
+                rules = agent.save_tag_rule(data.get("rule"), data.get("replaces")) if saving else agent.delete_tag_rule(data.get("rule"))
+            except ValueError as exc:
+                self.post_message({"type": "toast", "message": str(exc)})
+                return
+            self.post_message({"type": "tag_rules", "rules": rules, "saved": saving})
             return
 
         if action == "set_camera_url":

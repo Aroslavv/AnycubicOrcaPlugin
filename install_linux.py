@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 
-PLUGIN_VERSION = "2.2.0"
+PLUGIN_VERSION = "2.2.90"
 PLUGIN_PREFIX = "anycubic_orca_plugin-"
 # Keep equal to $ResetSettingsOlderThan in Install-AnycubicPlugin.ps1 (explained there).
 RESET_SETTINGS_OLDER_THAN = ""

@@ -55,6 +55,7 @@ except ImportError:  # Allows importing & unit-testing outside embedded OrcaSlic
             self._cfg = cfg
             return True
 
+from . import tag_rules
 from .camera_player import CAMERA_PLAYER_HTML
 from .cloud import (
     CLOUD_COMMANDS,
@@ -393,7 +394,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.2.0"
+    AGENT_VERSION = "2.2.90"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -476,6 +477,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             "custom_camera_url": "",
             "default_vibration_comp": False,
             "default_ai_detect": False,
+            "tag_rules": [],
         }
 
     def _read_config(self) -> Dict[str, Any]:
@@ -488,6 +490,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     def _load_cloud_from_config(self) -> None:
         cfg = self._read_config()
+        tag_rules.set_rules(cfg.get("tag_rules"))
         token = str(cfg.get("cloud_token") or "").strip()
         region = str(cfg.get("cloud_region") or "en").strip()
         try:
@@ -967,6 +970,33 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         res = self.get_print_defaults()
         self._notify_pages({"type": "print_defaults", **res})
         return res
+
+    def save_tag_rule(self, rule: Any, replaces: Any = None) -> List[Dict[str, str]]:
+        """Add a rule, or change the one with the conditions of `replaces`."""
+        new = tag_rules.clean_rule(rule)
+        if new is None:
+            raise ValueError("Enter a SKU or a material and choose a filament from the list.")
+        drop = {tag_rules.rule_key(new)}
+        old = tag_rules.clean_rule(replaces)
+        if old is not None:
+            drop.add(tag_rules.rule_key(old))
+        rules = [r for r in tag_rules.get_rules() if tag_rules.rule_key(r) not in drop]
+        if len(rules) >= tag_rules.MAX_RULES:
+            raise ValueError(f"The table is full ({tag_rules.MAX_RULES} rows).")
+        return self._store_tag_rules(rules + [new])
+
+    def delete_tag_rule(self, rule: Any) -> List[Dict[str, str]]:
+        old = tag_rules.clean_rule(rule)
+        return self._store_tag_rules([r for r in tag_rules.get_rules()
+                                      if old is None or tag_rules.rule_key(r) != tag_rules.rule_key(old)])
+
+    def _store_tag_rules(self, rules: List[Dict[str, str]]) -> List[Dict[str, str]]:
+        cfg = self._read_config()
+        cfg["tag_rules"] = rules
+        self.save_config(json.dumps(cfg))
+        saved = tag_rules.set_rules(rules)
+        self._push_printer_state("")  # OrcaSlicer gets the new assignment at once
+        return saved
 
     def get_custom_camera_url(self) -> str:
         with self._lock:

@@ -26,6 +26,7 @@ import pyaes  # noqa: E402
 import paho.mqtt.client as mqtt  # noqa: E402
 
 from .cloud import CALIBRATIONS, parse_assist_settings  # noqa: E402
+from .tag_rules import slot_details  # noqa: E402
 
 PRINTER_HTTP_PORT = 18910
 PRINTER_MQTT_PORT = 9883
@@ -599,6 +600,7 @@ class AnycubicLanSession:
                     "loaded": bool(s.get("loaded")) or idx == loaded_slot or _as_int(s.get("status"), -1) == 5,
                     "available": available,
                     "remain": _as_int(s.get("remain"), 100 if available else 0),
+                    **slot_details(s, mat, rgb_to_hex(*rgb)),
                 })
 
             if source == "ace":
@@ -653,7 +655,7 @@ class AnycubicLanSession:
             else:
                 gcode_state = "IDLE"
 
-            from .cloud import orca_filament
+            from .cloud import slot_filament
 
             ams_units = []
             tray_exist_mask = 0
@@ -672,8 +674,8 @@ class AnycubicLanSession:
                     bed_t = "75" if "PETG" in mat.upper() else ("100" if ("ABS" in mat.upper() or "ASA" in mat.upper()) else "60")
                     trays.append({
                         "id": str(slot_idx),
-                        "tray_info_idx": orca_filament(mat)[1] if (avail and mat and mat != "?") else "",
-                        "tray_type": orca_filament(mat)[0] if (avail and mat != "?") else "",
+                        "tray_info_idx": slot_filament(slot)[1] if (avail and mat and mat != "?") else "",
+                        "tray_type": slot_filament(slot)[0] if (avail and mat != "?") else "",
                         "tray_color": hex_rgba,
                         "cols": [hex_rgba],
                         "ctype": 0,
@@ -751,8 +753,8 @@ class AnycubicLanSession:
                 ext_mat = str(ext.get("type") or "PLA").strip() or "PLA"
                 print_obj["vt_tray"] = {
                     "id": "254",
-                    "tray_info_idx": orca_filament(ext_mat)[1],
-                    "tray_type": orca_filament(ext_mat)[0],
+                    "tray_info_idx": slot_filament({**ext, "type": ext_mat})[1],
+                    "tray_type": slot_filament({**ext, "type": ext_mat})[0],
                     "tray_color": ext_col,
                     "cols": [ext_col],
                     "ctype": 0,
