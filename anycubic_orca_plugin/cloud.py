@@ -513,17 +513,22 @@ class AnycubicCloudClient:
         if self.on_expired_change:
             self.on_expired_change()
 
-    def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    def _headers(
+        self,
+        extra: Optional[Dict[str, str]] = None,
+        api_version: Optional[str] = None,
+    ) -> Dict[str, str]:
+        ver = api_version or self.api_version
         nonce = "".join(random.choices(string.ascii_lowercase + string.digits, k=32))
         ts = str(int(time.time() * 1000))
-        sig_raw = f"{PUBLIC_APP_ID}{ts}{self.api_version}{PUBLIC_APP_SECRET}{nonce}{PUBLIC_APP_ID}"
+        sig_raw = f"{PUBLIC_APP_ID}{ts}{ver}{PUBLIC_APP_SECRET}{nonce}{PUBLIC_APP_ID}"
         signature = hashlib.md5(sig_raw.encode("utf-8")).hexdigest().lower()
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
             "User-Agent": f"AnycubicSlicerNext/{self.client_version}",
             "XX-Device-Type": "pcf",
-            "XX-Version": self.api_version,
+            "XX-Version": ver,
             "XX-IS-CN": "1" if self.region == "cn" else "0",
             "XX-LANGUAGE": "zh-CN" if self.region == "cn" else "en-US",
             "XX-Nonce": nonce,
@@ -543,6 +548,8 @@ class AnycubicCloudClient:
         payload: Optional[Dict[str, Any]] = None,
         query: Optional[Dict[str, Any]] = None,
         require_token: bool = True,
+        extra_headers: Optional[Dict[str, str]] = None,
+        api_version: Optional[str] = None,
     ) -> Any:
         if require_token and not self.token:
             raise AnycubicCloudError("Anycubic Cloud token is not configured")
@@ -561,7 +568,7 @@ class AnycubicCloudClient:
         elif method_upper in ("POST", "PUT"):
             body_bytes = b""
 
-        hdrs = self._headers()
+        hdrs = self._headers(extra=extra_headers, api_version=api_version)
         safe_q = {k: (mask_secret(str(v)) if k.lower() in ("code", "token", "access_token") else v) for k, v in (query or {}).items()}
         cloud_log(
             f"HTTP {method_upper} {self.base_url}{path} query={safe_q} "
@@ -634,22 +641,89 @@ class AnycubicCloudClient:
         )
         return data if isinstance(data, dict) else {"access_token": str(data or "")}
 
-    def login_with_access_token(self, access_token: str, pc_id: Optional[str] = None) -> Dict[str, Any]:
+    def _try_login_with_token(
+        self,
+        token_value: str,
+        device_type: str,
+        pc_id: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        api_version: Optional[str] = None,
+    ) -> Any:
+        payload: Dict[str, Any] = {
+            "device_type": device_type,
+            "access_token": token_value,
+        }
+        if pc_id:
+            payload["pc_id"] = pc_id
+        return self.request(
+            "POST",
+            "/v3/public/loginWithAccessToken",
+            payload=payload,
+            require_token=False,
+            extra_headers=extra_headers,
+            api_version=api_version,
+        )
+
+    def login_with_access_token(
+        self,
+        access_token: str,
+        pc_id: Optional[str] = None,
+        alt_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Exchange an OAuth access_token for an Anycubic Cloud session token (XX-Token)."""
         at = (access_token or "").strip()
         if not at:
             raise AnycubicCloudError("Missing OAuth access_token")
+        alt = (alt_token or "").strip()
         device_id = pc_id or hashlib.sha256(f"orca-anycubic-{self.region}".encode("utf-8")).hexdigest()[:32]
-        data = self.request(
-            "POST",
-            "/v3/public/loginWithAccessToken",
-            payload={
-                "device_type": "pc",
-                "access_token": at,
-                "pc_id": device_id,
-            },
-            require_token=False,
-        )
+        chosen_account_token = at
+        try:
+            data = self._try_login_with_token(at, "pc", pc_id=device_id)
+        except AnycubicCloudError as first_exc:
+            if first_exc.code != 0:
+                raise
+            data = None
+            last_exc = first_exc
+            candidates: List[Tuple[str, str, Optional[str], Optional[Dict[str, str]], Optional[str]]] = [
+                (at, "pcf", device_id, None, "2.0.0.3"),
+            ]
+            if alt and alt != at:
+                candidates.append((alt, "pcf", device_id, None, "2.0.0.3"))
+            if "does not exist" in str(first_exc).lower():
+                web_headers = {
+                    "XX-Device-Type": "web",
+                    "XX-IS-CN": "2",
+                    "XX-LANGUAGE": "CN" if self.region == "cn" else "US",
+                }
+                candidates.append((at, "web", None, web_headers, "1.0.0"))
+                if alt and alt != at:
+                    candidates.append((alt, "web", None, web_headers, "1.0.0"))
+            for tok, dtype, pid, hdrs, ver in candidates:
+                try:
+                    data = self._try_login_with_token(tok, dtype, pc_id=pid, extra_headers=hdrs, api_version=ver)
+                    chosen_account_token = tok
+                    # If 'web' login provisioned a brand-new Makeronline user in Workbench, upgrade to a slicer session
+                    # token when accepted so live MQTT telemetry works too.
+                    if dtype == "web" and isinstance(data, dict) and data.get("token"):
+                        try:
+                            upgraded = self._try_login_with_token(tok, "pcf", pc_id=device_id, api_version="2.0.0.3")
+                            if isinstance(upgraded, dict) and upgraded.get("token"):
+                                data = upgraded
+                        except AnycubicCloudError:
+                            pass
+                    break
+                except AnycubicCloudError as retry_exc:
+                    last_exc = retry_exc
+            if data is None:
+                if "does not exist" in str(last_exc).lower():
+                    raise AnycubicCloudError(
+                        "Anycubic Cloud reported 'User does not exist' for the Makeronline account signed in to your "
+                        "browser. Sign in once at https://cloud-universe.anycubic.com (or check which account is "
+                        "signed in at https://uc.makeronline.com) and try again.",
+                        code=last_exc.code,
+                        status=last_exc.status,
+                    ) from last_exc
+                raise last_exc
         if not isinstance(data, dict):
             raise AnycubicCloudError("Unexpected loginWithAccessToken response format")
         token = str(data.get("token") or data.get("xx_token") or "").strip()
@@ -665,7 +739,7 @@ class AnycubicCloudClient:
             or data.get("user_nickname")
             or ""
         ).strip()
-        return {"token": token, "user_name": display_name, "user": user, "raw": data, "account_token": at}
+        return {"token": token, "user_name": display_name, "user": user, "raw": data, "account_token": chosen_account_token}
 
     def exchange_oauth_code(self, code_or_url: str, pc_id: Optional[str] = None) -> Dict[str, Any]:
         """Complete OAuth login from acnext://login#access_token=... OR acnext://login?code=..."""
@@ -673,18 +747,22 @@ class AnycubicCloudClient:
         direct_token = info["access_token"] or info["id_token"]
         if direct_token:
             cloud_log(f"Using direct OAuth access_token ({mask_secret(direct_token)}) for loginWithAccessToken")
-            return self.login_with_access_token(direct_token, pc_id=pc_id)
+            return self.login_with_access_token(direct_token, pc_id=pc_id, alt_token=info["id_token"])
 
         oauth_data = self.get_oauth_token(info["code"] or code_or_url)
-        access_token = str(
-            oauth_data.get("access_token")
-            or oauth_data.get("id_token")
-            or oauth_data.get("token")
-            or ""
-        ).strip()
-        if not access_token:
+        raw_at = str(oauth_data.get("access_token") or "").strip()
+        raw_id = str(oauth_data.get("id_token") or "").strip()
+        raw_tok = str(oauth_data.get("token") or "").strip()
+        cloud_log(
+            f"OAuth token shapes: access_token={mask_secret(raw_at)}(dots={raw_at.count('.')}) "
+            f"id_token={mask_secret(raw_id)}(dots={raw_id.count('.')}) same={bool(raw_at and raw_at == raw_id)}"
+        )
+        # Prefer a 3-part JWT if one of access_token / id_token is opaque
+        primary = next((t for t in (raw_at, raw_id, raw_tok) if t.count(".") == 2), "") or raw_at or raw_id or raw_tok
+        alt = raw_id if primary != raw_id else raw_at
+        if not primary:
             raise AnycubicCloudError("OAuth code exchange did not return an access_token")
-        return self.login_with_access_token(access_token, pc_id=pc_id)
+        return self.login_with_access_token(primary, pc_id=pc_id, alt_token=alt)
 
     # --- Printer discovery & live status ---
 

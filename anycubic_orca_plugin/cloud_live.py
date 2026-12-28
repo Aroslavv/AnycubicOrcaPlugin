@@ -98,7 +98,10 @@ def broker_tls() -> ssl.SSLContext:
     """Only servers with a certificate from Anycubic's own CA are accepted. The certificate has no host names, and it
     is so old that OpenSSL 3 needs the lowest security level for it."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.set_ciphers("ALL:@SECLEVEL=0")
+    try:
+        ctx.set_ciphers("ALL:@SECLEVEL=0")
+    except ssl.SSLError:  # LibreSSL (e.g. macOS system Python) has no @SECLEVEL
+        ctx.set_ciphers("ALL")
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.load_verify_locations(cadata=BROKER_CA)

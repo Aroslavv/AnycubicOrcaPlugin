@@ -5,6 +5,7 @@
 *.txt text eol=crlf
 *.sh text eol=lf
 INSTALL-LINUX.txt text eol=lf
+INSTALL-MACOS.txt text eol=lf
 *.stl binary
 *.png binary
 anycubic_orca_plugin/_vendor/js/*.js -text

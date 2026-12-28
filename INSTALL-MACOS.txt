@@ -1,0 +1,66 @@
+Anycubic OrcaSlicer Plugin 2.4.0 - installation guide (macOS)
+=============================================================
+
+Requirements: OrcaSlicer 2.5.3 or newer (Apple Silicon or Intel).
+(Uses python3 from your system or the one bundled inside OrcaSlicer.app.)
+
+INSTALL
+1. Close OrcaSlicer (Cmd+Q; it does not matter if it has never been started).
+2. Extract the whole ZIP archive to any folder and open Terminal there.
+3. Run (without sudo):  sh install-macos.sh
+4. Start OrcaSlicer and accept the plugin permission prompt.
+   OrcaSlicer 2.5.4+ may ask once more about the /usr/bin/open command with the
+   full sign-in address when you first sign in.
+5. Select your Anycubic printer (on the first start the setup wizard asks for
+   it) and open the "Anycubic Workbench" tab:
+   - Cloud: click "Sign In with Browser". When the browser asks to open
+     "Anycubic Sign-In for OrcaSlicer", click "Allow" / "Open". The sign-in
+     completes in OrcaSlicer.
+   - LAN: enable LAN Mode on the printer, then click "Scan LAN" or
+     enter its IP.
+6. After the Cloud sign-in OrcaSlicer's own "Device" tab connects to your
+   printer by itself. If you have several printers of the same model, choose one
+   in the Workbench: "Anycubic Cloud" > "Cloud Printers" > "Select". The choice
+   is remembered; select another printer there to switch.
+7. Optional, handy with several printers: "Add to printer list" next to a
+   printer adds it to the printer list in Prepare as a separate profile. Restart
+   OrcaSlicer once; from then on selecting the profile selects that printer.
+   Your existing profiles are not changed.
+   Changes (e.g. another nozzle material) are saved in that profile. Another
+   nozzle size uses the general profile of the model, but the same printer.
+   These profiles stay after the plugin is uninstalled; delete them in
+   OrcaSlicer if you no longer need them.
+
+What the installer does:
+- copies the plugin to ~/Library/Application Support/OrcaSlicer/orca_plugins/
+- builds and registers a small helper app ("Anycubic Sign-In for OrcaSlicer.app")
+  for acnext:// and acnextcn:// links in macOS Launch Services; this is what
+  makes the Anycubic Cloud sign-in work
+- installs the Anycubic printer profiles and enables printer agents
+- asks once whether to use the corrected Anycubic filament settings (e.g. PETG at
+  230 instead of 250 C) or OrcaSlicer's own; updates keep the answer. To change
+  it run: sh install-macos.sh --filaments orca   (or anycubic)
+- before every install or update it copies ALL OrcaSlicer settings (your own
+  profiles too, only logs are left out) to OrcaSlicer_anycubic_backup, next to
+  the OrcaSlicer data folder
+  (~/Library/Application Support/OrcaSlicer_anycubic_backup/)
+- on the FIRST install it backs up the previous settings. Updating keeps that
+  backup, the plugin settings and the Anycubic Cloud sign-in
+  (to start with empty settings: sh install-macos.sh --reset-settings)
+
+If AnycubicSlicer Next is installed it keeps working: acnext:// links that are
+not meant for OrcaSlicer are passed on to it.
+
+UNINSTALL
+Close OrcaSlicer and run:  sh install-macos.sh --uninstall
+The previous settings and link handlers are restored and the saved Anycubic
+Cloud session is deleted.
+
+BACK TO THE SETTINGS FROM BEFORE THE PLUGIN
+Uninstalling keeps your own profiles and everything you changed since. To bring
+back all OrcaSlicer settings exactly as they were before the plugin was
+installed, close OrcaSlicer and run:  sh install-macos.sh --restore-backup
+- The current settings are not deleted: they are moved to a "before-restore"
+  folder next to the copies.
+- The copies contain your sign-in data, so do not share them. You can delete
+  that folder when you no longer need it.

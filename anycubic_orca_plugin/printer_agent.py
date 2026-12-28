@@ -216,7 +216,9 @@ class CameraSnapshotServer:
                     should_trigger = False
                     now = time.monotonic()
                     with parent._lock:
-                        if (now - parent._last_frame_ts) > 4.0 and (now - parent._last_poll_trigger_ts) > 15.0:
+                        if (not parent._last_frame_ts or (now - parent._last_frame_ts) > 4.0) and (
+                            not parent._last_poll_trigger_ts or (now - parent._last_poll_trigger_ts) > 15.0
+                        ):
                             parent._last_poll_trigger_ts = now
                             should_trigger = True
                     if should_trigger:
@@ -385,7 +387,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.3.0"
+    AGENT_VERSION = "2.4.0"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:

@@ -177,6 +177,22 @@ class CloudLiveTest(unittest.TestCase):
             raise PermissionError("no")
         self.assertEqual(len(self._link(blocked)[0]), 1)
 
+    def test_broker_tls_supports_libressl_without_seclevel(self):
+        ctx = cloud_live.broker_tls()
+        self.assertEqual(ctx.verify_mode, cloud_live.ssl.CERT_REQUIRED)
+        fake_ctx = mock.create_autospec(ctx, instance=True)
+        ciphers_tried = []
+
+        def set_ciphers(ciphers: str) -> None:
+            ciphers_tried.append(ciphers)
+            if "@SECLEVEL" in ciphers:
+                raise cloud_live.ssl.SSLError("No cipher can be selected.")
+
+        fake_ctx.set_ciphers.side_effect = set_ciphers
+        with mock.patch.object(cloud_live.ssl, "SSLContext", return_value=fake_ctx):
+            cloud_live.broker_tls()
+        self.assertEqual(ciphers_tried, ["ALL:@SECLEVEL=0", "ALL"])
+
     def test_new_file_is_tried_again_but_other_errors_are_not(self):
         client = AnycubicCloudClient(token="t")
         with mock.patch.object(client, "upload_bytes", return_value={"file_id": 5}), mock.patch.object(cloud.time, "sleep"):

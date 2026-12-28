@@ -8,12 +8,24 @@ from __future__ import annotations
 
 import http.client
 import io
+import os
+import ssl
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 _REDIRECTS = (301, 302, 303, 307, 308)
+
+
+def _https_context() -> ssl.SSLContext | None:
+    if sys.platform == "darwin" and not ssl.get_default_verify_paths().cafile and os.path.isfile("/etc/ssl/cert.pem"):
+        return ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+    return None
+
+
+_SSL_CONTEXT = _https_context()
 
 
 class Response:
@@ -33,16 +45,17 @@ class Response:
 def _connect(url: urllib.parse.SplitResult, timeout: float) -> "tuple[http.client.HTTPConnection, bool]":
     """(connection, True if the request goes to an HTTP proxy that needs the full URL). Uses the system's proxy."""
     secure = url.scheme == "https"
+    kw = {"context": _SSL_CONTEXT} if secure and _SSL_CONTEXT is not None else {}
     kind = http.client.HTTPSConnection if secure else http.client.HTTPConnection
     proxy = urllib.request.getproxies().get(url.scheme)
     if proxy and not urllib.request.proxy_bypass(url.hostname or ""):
         via = urllib.parse.urlsplit(proxy if "://" in proxy else f"http://{proxy}")
         if via.hostname and via.scheme in ("http", "https") and not via.username:
-            conn = kind(via.hostname, via.port or 80, timeout=timeout)
+            conn = kind(via.hostname, via.port or 80, timeout=timeout, **kw)
             if secure:
                 conn.set_tunnel(url.hostname or "", url.port or 443)
             return conn, not secure
-    return kind(url.hostname or "", url.port, timeout=timeout), False
+    return kind(url.hostname or "", url.port, timeout=timeout, **kw), False
 
 
 def http_open(req: urllib.request.Request, timeout: float = 15.0) -> Response:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux URI bridge for acnext:// and acnextcn:// OAuth callbacks (see anycubic_oauth_bridge.vbs).
+"""Linux and macOS URI bridge for acnext:// and acnextcn:// OAuth callbacks (see anycubic_oauth_bridge.vbs).
 
 Login links go to OrcaSlicer when the Anycubic plugin is waiting on 127.0.0.1:18923.
 Everything else goes to the program that handled the link before the plugin was installed.
@@ -30,18 +30,23 @@ def deliver_to_orca(url: str) -> bool:
 def forward(scheme: str, url: str) -> None:
     try:
         state = json.loads(pathlib.Path(__file__).with_name("handlers.json").read_text(encoding="utf-8"))
-        desktop_id = state[scheme]["forward"]
+        target = state[scheme]["forward"]
     except (OSError, ValueError, KeyError, TypeError):
         return
-    if not desktop_id:
+    if not target:
         return
-    if shutil.which("gtk-launch"):
-        subprocess.Popen(["gtk-launch", desktop_id, url])
+    if sys.platform == "darwin":
+        open_bin = shutil.which("open") or "/usr/bin/open"
+        subprocess.Popen([open_bin, "-b", target, url],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    elif shutil.which("gtk-launch"):
+        subprocess.Popen(["gtk-launch", target, url])
     elif shutil.which("gio"):  # desktops without GTK tools
         data_dirs = [os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")]
         data_dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
         for folder in data_dirs:
-            desktop = pathlib.Path(folder) / "applications" / desktop_id
+            desktop = pathlib.Path(folder) / "applications" / target
             if desktop.is_file():
                 subprocess.Popen(["gio", "launch", str(desktop), url])
                 return

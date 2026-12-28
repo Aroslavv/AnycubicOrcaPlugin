@@ -1,13 +1,13 @@
 # Anycubic Plugin for OrcaSlicer 2.5+
 
-Unofficial native Python plugin for Windows and Linux (`.whl`, no OrcaSlicer rebuild, no `pip` dependencies) that adds **Anycubic** printer support to the official **OrcaSlicer 2.5+**.
+Unofficial native Python plugin for Windows, Linux and macOS (`.whl`, no OrcaSlicer rebuild, no `pip` dependencies) that adds **Anycubic** printer support to the official **OrcaSlicer 2.5+**.
 
 > This is an independent community project. It is not affiliated with or endorsed by Anycubic.
 
 ## Getting started
 You need OrcaSlicer 2.5.3 or newer.
 
-1. **Install the plugin.** Download `AnycubicOrcaPlugin-<version>.zip` from [Releases](https://github.com/Aroslavv/AnycubicOrcaPlugin/releases/latest), extract it and close OrcaSlicer. Then run `Install-AnycubicPlugin.bat` (Windows) or `sh install-linux.sh` (Linux).
+1. **Install the plugin.** Download `AnycubicOrcaPlugin-<version>.zip` from [Releases](https://github.com/Aroslavv/AnycubicOrcaPlugin/releases/latest), extract it and close OrcaSlicer. Then run `Install-AnycubicPlugin.bat` (Windows), `sh install-linux.sh` (Linux) or `sh install-macos.sh` (macOS).
 2. **Start OrcaSlicer** and accept the plugin permission prompt.
 3. **Select your Anycubic printer.** If it is not on your printer list yet (e.g. a new OrcaSlicer installation), add it from OrcaSlicer's list of printers.
 4. **Sign in:** open the `Anycubic Workbench` tab, go to `Anycubic Cloud` and click `Sign In with Browser`. When the browser asks to open the link, allow it.
@@ -34,7 +34,7 @@ The `Device` tab now connects to your printer by itself, and you can print from 
 4. **Anycubic profile pack** (`profiles/`) bound to `"printer_agent": "anycubic"`, including Kobra 3 V2 and Kobra 3 Max V2. Many temperatures, fan speeds and other values are corrected: see [PROFILE-CHANGES.md](PROFILE-CHANGES.md).
 
 ## Anycubic Cloud sign-in
-Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` (Windows: `HKCU\Software\Classes` and [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs); Linux: `~/.config/mimeapps.list` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py)), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
+Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` (Windows: `HKCU\Software\Classes` and [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs); Linux: `~/.config/mimeapps.list` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py); macOS: Launch Services `Anycubic Sign-In for OrcaSlicer.app` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py)), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
 
 If you refuse a permission OrcaSlicer asks for, the plugin tries again only a few times and then waits until you use it again (for example `Connect` or `Scan LAN`).
 
@@ -78,14 +78,28 @@ Other options: `--skip-backup`, `--filaments anycubic|orca`, `--reset-settings`,
 
 Tested on Debian 13 (XFCE) with the OrcaSlicer 2.5.4 AppImage. Flatpak, Snap and other distributions have not been tested yet.
 
+## Installation (macOS)
+Uses `python3` from the system or the one bundled inside `OrcaSlicer.app`. Close OrcaSlicer, extract `AnycubicOrcaPlugin-<version>.zip` and follow [INSTALL-MACOS.txt](INSTALL-MACOS.txt):
+- install: `sh install-macos.sh` (without `sudo`)
+- uninstall: `sh install-macos.sh --uninstall`
+- back to all settings from before the plugin: `sh install-macos.sh --restore-backup`
+
+Backups, updates and uninstalling follow the same rules as on Windows and Linux. The backup is kept in `anycubic_plugin_backup/` in `~/Library/Application Support/OrcaSlicer/` (plus full backups in `~/Library/Application Support/OrcaSlicer_anycubic_backup/`) and in `~/Library/Application Support/anycubic-orca-plugin/` (`Anycubic Sign-In for OrcaSlicer.app` and `handlers.json`).
+
+Any other folder can be given with `--orca-data-dir <folder>`; the link handler is then not registered.
+
+Other options: `--skip-backup`, `--filaments anycubic|orca`, `--reset-settings`, `--skip-profiles`, `--skip-uri-handler`, `--force`.
+
+Tested on macOS 15.5 (Apple Silicon) with OrcaSlicer 2.5.5.
+
 ## Development
 
 ```bash
 python build_wheel.py                       # dist/*.whl + dist/AnycubicOrcaPlugin-<version>.zip
-python -m unittest discover -s tests -v     # tests (some run only on Windows or only on Linux)
+python -m unittest discover -s tests -v     # tests (some run only on Windows, Linux or macOS)
 ```
 
-- The version is defined in `anycubic_orca_plugin/__init__.py` (`__version__`). When changing it, also update `$PluginVersion` in `Install-AnycubicPlugin.ps1`, `PLUGIN_VERSION` in `install_linux.py`, `pyproject.toml` and `AGENT_VERSION` in `printer_agent.py`; `build_wheel.py` stops if an installer version does not match. `$ResetSettingsOlderThan` and `RESET_SETTINGS_OLDER_THAN` in the two installers must also be equal.
+- The version is defined in `anycubic_orca_plugin/__init__.py` (`__version__`). When changing it, also update `$PluginVersion` in `Install-AnycubicPlugin.ps1`, `PLUGIN_VERSION` in `install_linux.py` and `install_macos.py`, `pyproject.toml` and `AGENT_VERSION` in `printer_agent.py`; `build_wheel.py` stops if an installer version does not match. `$ResetSettingsOlderThan` and `RESET_SETTINGS_OLDER_THAN` in the installers must also be equal.
 - The profiles in `profiles/` can be refreshed from an OrcaSlicer source tree:
   `ANYCUBIC_PROFILES_SRC=<OrcaSlicer>/resources/profiles python build_wheel.py`
   This also applies the corrected filament values from `filament_overrides.json`, saves OrcaSlicer's own versions of those files in `filaments_orca/`, corrects two Kobra S1 processes (`PROCESS_OVERRIDES`) and turns on the plate selection (`MULTI_PLATE_PRINTERS`).
