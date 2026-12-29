@@ -1,4 +1,4 @@
-Anycubic OrcaSlicer Plugin 2.4.0 - installation guide (macOS)
+Anycubic OrcaSlicer Plugin 2.4.90 - installation guide (macOS)
 =============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (Apple Silicon or Intel).

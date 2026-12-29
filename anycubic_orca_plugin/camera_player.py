@@ -18,6 +18,8 @@ CAMERA_PLAYER_HTML = r"""<!DOCTYPE html>
     overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
+  body { display: flex; flex-direction: column; }
+  #stage { position: relative; flex: 1; min-height: 0; }
   video {
     width: 100%;
     height: 100%;
@@ -26,10 +28,42 @@ CAMERA_PLAYER_HTML = r"""<!DOCTYPE html>
     background: #0d0f14;
   }
   canvas { display: none; }
+  #note {
+    display: none;
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 24px;
+    text-align: center;
+    color: #e6eaf2;
+    background: #0d0f14;
+  }
+  #noteHint { color: #9aa4b5; max-width: 620px; line-height: 1.5; white-space: pre-line; }
+  #info { display: none; padding: 10px 16px 12px; color: #e6eaf2; background: #161920; border-top: 1px solid #2a2f3a; font-size: 14px; }
+  #infoHead { display: flex; gap: 12px; align-items: baseline; }
+  #infoJob { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9aa4b5; }
+  #infoState { text-transform: uppercase; font-size: 12px; font-weight: 600; color: #2bbfa4; }
+  #infoTrack { height: 6px; margin: 8px 0 10px; border-radius: 3px; background: #2a2f3a; overflow: hidden; }
+  #infoBar { height: 100%; width: 0; background: #2bbfa4; }
+  #infoStats { display: flex; flex-wrap: wrap; gap: 6px 28px; }
+  #infoStats span { color: #9aa4b5; margin-right: 6px; }
+  #note button { font: inherit; padding: 8px 18px; cursor: pointer; }
 </style>
 </head>
 <body>
+<div id="stage">
 <video id="vid" autoplay muted playsinline controls></video>
+<div id="note" role="status"><strong id="noteTitle"></strong><span id="noteHint"></span><button id="noteBtn">Try again</button></div>
+</div>
+<div id="info">
+  <div id="infoHead"><strong id="infoName"></strong><span id="infoJob"></span><span id="infoState"></span></div>
+  <div id="infoTrack"><div id="infoBar"></div></div>
+  <div id="infoStats"></div>
+</div>
 <canvas id="snapCanvas" width="480" height="270"></canvas>
 <script>
 const vid = document.getElementById('vid');
@@ -42,7 +76,11 @@ let agoraClient = null;
 let frameTimer = null;
 let awsClockOffsetMs = 0;
 
+// Opened in the user's own browser, not inside the Workbench: then the page shows its messages itself.
+const standalone = window.parent === window;
+
 function notifyParent(type, payload) {
+  if (standalone) { showOwnState(type, payload || {}); return; }
   try {
     window.parent.postMessage(Object.assign({ source: 'anycubic-cam-player', type }, payload || {}), '*');
   } catch (_) {}
@@ -54,6 +92,7 @@ function stopFrameForwarder() {
 
 function startFrameForwarder() {
   stopFrameForwarder();
+  if (standalone) return;
   const ctx = canvas.getContext('2d');
   frameTimer = setInterval(() => {
     if (vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return;
@@ -408,25 +447,158 @@ window.addEventListener('message', (ev) => {
     teardown();
     return;
   }
-  if (msg.action === 'play') {
-    teardown();
-    const seq = sessionSeq;
-    if (msg.mode === 'cloud_webrtc' && typeof RTCPeerConnection === 'undefined') {
-      fail('Cloud camera not supported', 'OrcaSlicer\'s web view has no WebRTC on this system (usual on Linux). Use LAN Mode or the Anycubic app for the camera.', false);
-      return;
-    }
-    watchPicture(msg.mode === 'cloud_webrtc' ? 'LIVE (Cloud)' : 'LIVE (LAN)');
-    const p = msg.mode === 'cloud_webrtc'
-      ? (msg.creds && msg.creds.provider === 'agora' ? startAgoraCloudRtc(msg.creds, seq) : startAwsKvsWebRtc(msg.creds, seq))
-      : startLanFlvStream(msg.url, seq);
-    p.catch((err) => {
-      if (seq !== sessionSeq) return;
-      fail('Camera failed', String(err && err.message || err));
-    });
-  }
+  if (msg.action === 'play') play(msg);
 });
 
-notifyParent('ready');
+function play(msg) {
+  teardown();
+  const seq = sessionSeq;
+  if (msg.mode === 'cloud_webrtc' && typeof RTCPeerConnection === 'undefined') {
+    fail('Cloud camera not supported', 'WebRTC is missing or turned off here. Use another web browser, LAN Mode or the Anycubic app for the camera.', false);
+    return;
+  }
+  watchPicture(msg.mode === 'cloud_webrtc' ? 'LIVE (Cloud)' : 'LIVE (LAN)');
+  const p = msg.mode === 'cloud_webrtc'
+    ? (msg.creds && msg.creds.provider === 'agora' ? startAgoraCloudRtc(msg.creds, seq) : startAwsKvsWebRtc(msg.creds, seq))
+    : startLanFlvStream(msg.url, seq);
+  p.catch((err) => {
+    if (seq !== sessionSeq) return;
+    fail('Camera failed', String(err && err.message || err));
+  });
+}
+
+// --- In the user's own browser: the camera is on from Play to Stop in the Workbench ---
+const RETRY_MS = [2000, 5000, 10000];
+let printer = null; // whose camera is on, 0 = off
+let unanswered = 0;
+let retries = 0;
+let retryTimer = null;
+let liveSince = 0;
+
+function showNote(title, hint, button) {
+  document.getElementById('note').style.display = 'flex';
+  document.getElementById('noteTitle').textContent = title;
+  document.getElementById('noteHint').textContent = hint || '';
+  document.getElementById('noteBtn').style.display = button ? '' : 'none';
+}
+function showOwnState(type, info) {
+  if (type === 'status') showNote(info.title, info.hint, false);
+  else if (type === 'live') {
+    liveSince = Date.now();
+    document.getElementById('note').style.display = 'none';
+  } else if (type === 'error') {
+    if (liveSince && Date.now() - liveSince > 60000) retries = 0;
+    liveSince = 0;
+    if (info.retry === false || retries >= RETRY_MS.length) {
+      showNote(info.title, info.hint, info.retry !== false);
+      return;
+    }
+    const wait = RETRY_MS[retries++];
+    showNote(info.title, `${info.hint} Trying again (${retries} of ${RETRY_MS.length})...`, false);
+    retryTimer = setTimeout(openCamera, wait);
+  }
+}
+// The printers send H.264. Firefox needs an extra codec for it, which some Linux systems (Debian) turn off.
+function cannotPlayH264() {
+  try {
+    return !RTCRtpReceiver.getCapabilities('video').codecs.some((c) => c.mimeType.toLowerCase() === 'video/h264');
+  } catch (_) { return false; }
+}
+function showPrint(p) {
+  const box = document.getElementById('info');
+  if (!p || !p.state) { box.style.display = 'none'; return; }
+  const text = (id, value) => { document.getElementById(id).textContent = value; };
+  const temp = (now, target) => `${Number(now || 0).toFixed(0)} / ${Number(target || 0).toFixed(0)} \u00B0C`;
+  const percent = Math.max(0, Math.min(100, Number(p.progress) || 0));
+  const left = Number(p.remain_time) || 0;
+  const minutes = Math.floor((left % 3600) / 60);
+  text('infoName', p.device_name || '');
+  text('infoJob', p.job_name || '');
+  text('infoState', p.state);
+  document.getElementById('infoBar').style.width = `${percent}%`;
+  const stats = [
+    ['Progress', `${percent}%`],
+    ['Layer', `${p.curr_layer || 0} / ${p.total_layers || 0}`],
+    ['Remaining', left <= 0 ? '--' : left >= 3600 ? `${Math.floor(left / 3600)}h ${minutes}m` : `${minutes}m`],
+    ['Nozzle', temp(p.nozzle_temp, p.target_nozzle_temp)],
+    ['Bed', temp(p.bed_temp, p.target_bed_temp)],
+    ['Fan', `${Number(p.fan) || 0}%`],
+    ['Speed', { 1: 'Quiet', 2: 'Standard', 3: 'Sport', 4: 'Ludicrous' }[p.speed_mode] || '--'],
+  ];
+  document.getElementById('infoStats').replaceChildren(...stats.map(([name, value]) => {
+    const item = document.createElement('div');
+    const label = document.createElement('span');
+    label.textContent = name;
+    item.append(label, value);
+    return item;
+  }));
+  box.style.display = 'block';
+}
+async function askOrca(question) {
+  const res = await fetch('/camera', { method: 'POST', body: question });
+  return res.json();
+}
+// Follows Play and Stop in the Workbench, also when another printer is selected or OrcaSlicer is closed.
+async function watchOrca() {
+  let now = printer;
+  try {
+    const answer = await askOrca('state');
+    now = answer.printer;
+    unanswered = 0;
+    showPrint(answer.print);
+  } catch (_) {
+    if (++unanswered >= 3) { now = -1; showPrint(null); }
+  }
+  if (now !== printer) {
+    printer = now;
+    clearTimeout(retryTimer);
+    teardown();
+    retries = 0;
+    liveSince = 0;
+    if (now > 0) openCamera();
+    else if (now < 0) showNote('OrcaSlicer is closed', 'The camera works only while OrcaSlicer is open.', false);
+    else showNote('The camera is off', 'Click Play in the Anycubic Workbench to turn it on.', false);
+  }
+  setTimeout(watchOrca, 2000);
+}
+async function openCamera() {
+  clearTimeout(retryTimer);
+  if (typeof RTCPeerConnection !== 'undefined' && cannotPlayH264()) {
+    showNote('This browser cannot play the camera', `The H.264 video codec is missing or turned off here.
+
+Recommended: open this address in Chromium or Chrome:
+${location.href}` + (/firefox/i.test(navigator.userAgent) ? `
+
+To use Firefox instead, open about:config and:
+1. Reset media.gmp-manager.lastCheck
+2. Set media.gmp-gmpopenh264.enabled to true (if it already is, turn it off and on)
+3. Wait about 10 seconds and click "Try again"` : ''), true);
+    return;
+  }
+  showNote('Starting camera...', 'Requesting access from Anycubic Cloud...', false);
+  const wanted = printer;
+  let answer;
+  try {
+    answer = await askOrca('start');
+  } catch (_) {
+    if (printer === wanted) fail('OrcaSlicer does not answer', 'The camera works only while OrcaSlicer is open.');
+    return;
+  }
+  if (printer !== wanted || answer.printer !== wanted) return;
+  if (!answer.creds) {
+    fail('Camera unavailable', answer.error || 'Anycubic Cloud gave no access to the camera.');
+    return;
+  }
+  play({ mode: 'cloud_webrtc', creds: answer.creds });
+}
+
+if (standalone) {
+  document.title = 'Anycubic camera';
+  document.getElementById('noteBtn').onclick = () => { retries = 0; openCamera(); };
+  watchOrca();
+} else {
+  notifyParent('ready');
+}
 </script>
 </body>
 </html>

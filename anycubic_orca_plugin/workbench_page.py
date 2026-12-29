@@ -347,6 +347,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
             <div id="camOverlayTitle">Camera preview stopped</div>
             <div id="camOverlayHint" class="muted">Click "&#9654; Play" to start live video (supports Anycubic Cloud WebRTC &amp; LAN HTTP-FLV / MJPEG).</div>
             <code id="camOverlayUrl"></code>
+            <button id="camBrowserBtn" class="primary" style="display:none;" onclick="openCameraInBrowser()">Open camera in browser</button>
           </div>
         </div>
         <div class="row">
@@ -840,6 +841,15 @@ function showCamOverlay(title, hint, urlText = '') {
   el('camOverlayTitle').textContent = title;
   el('camOverlayHint').textContent = hint;
   el('camOverlayUrl').textContent = urlText;
+  el('camBrowserBtn').style.display = 'none';
+}
+function showCameraInBrowser(url) {
+  setCamButtonsState('live', 'ON (browser)');
+  showCamOverlay('The camera is on at this address', 'Open it in your web browser. Recommended: Chromium or Chrome. Firefox may need an extra video codec (H.264). Stop turns the camera off.', url);
+  el('camBrowserBtn').style.display = '';
+}
+function openCameraInBrowser() {
+  send('camera_browser');
 }
 function launchInSecurePlayer(playerUrl, payload) {
   const frame = el('camPlayerFrame');
@@ -954,7 +964,7 @@ function renderCustomCameraUrl(url) {
   vid.play().catch(() => {});
 }
 
-function startCamera(again) {
+function startCamera(again, auto) {
   camActive = true;
   clearTimeout(camRetryTimer);
   if (!again) { camRetries = 0; camLiveSince = 0; }
@@ -966,7 +976,7 @@ function startCamera(again) {
   }
   setCamButtonsState('connecting', 'Connecting...');
   showCamOverlay('Starting camera stream...', 'Requesting live stream from Anycubic printer...');
-  send('camera_play', { seq });
+  send('camera_play', { seq, auto: !!auto, webrtc: typeof RTCPeerConnection !== 'undefined' });
 }
 function stopCamera() {
   camActive = false;
@@ -1628,11 +1638,16 @@ function handleMessage(msg) {
         renderCustomCameraUrl(msg.url);
       }
     }
+  } else if (msg.type === 'camera_browser_only') {
+    if (camActive && msg.url) showCameraInBrowser(msg.url);
+    else if (camActive) stopCamera();
+  } else if (msg.type === 'camera_browser_result') {
+    if (el('camBrowserBtn').style.display !== 'none') el('camOverlayHint').textContent = msg.message;
   } else if (msg.type === 'camera_error') {
     if (!camActive) return;
     cameraFailed('Camera unavailable', String(msg.message || 'Could not start camera stream.'), camRetries > 0);
   } else if (msg.type === 'camera_command') {
-    if (msg.command === 'play' && !camActive) startCamera();
+    if (msg.command === 'play' && !camActive) startCamera(false, true);
     else if (msg.command === 'stop' && camActive) stopCamera();
   } else if (msg.type === 'cloud_upload_progress') {
     const pct = Number(msg.pct || 0);
@@ -1796,6 +1811,8 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             self.post_message({"type": "toast", "message": "Anycubic Printer Agent is not loaded."})
             return
 
+        if action == "init":  # a new page starts with the camera stopped
+            agent.set_browser_camera(False)
         if action == "init" or action == "refresh":
             cstate = agent.get_cloud_state()
             self.post_message({"type": "cloud_state", **cstate})
@@ -2144,10 +2161,25 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             return
 
         if action == "camera_stop":
+            agent.set_browser_camera(False)
             agent.clear_camera_snapshot()
             lan_sess = agent.get_session()
             if lan_sess is not None and lan_sess.public_telemetry().get("connected"):
                 lan_sess.stop_camera()
+            return
+
+        if action == "camera_browser":
+            def _open_browser() -> None:
+                try:
+                    agent.open_camera_in_browser()
+                    message = "The camera opens in your browser. Stop turns it off."
+                except PermissionError:  # OrcaSlicer asks the user now, but has already refused this attempt
+                    message = "Allow OrcaSlicer to open the browser, then click the button again."
+                except Exception as exc:
+                    message = f"Could not open the browser: {exc}"
+                self.post_message({"type": "camera_browser_result", "message": message})
+
+            threading.Thread(target=_open_browser, daemon=True).start()
             return
 
         if action == "camera_play":
@@ -2179,12 +2211,14 @@ class AnycubicWorkbenchPage(PagesPluginCapabilityBase):
             cstate = agent.get_cloud_state()
             pid = int(cstate.get("printer_id") or 0)
             if client is not None and pid > 0:
+                if data.get("webrtc") is False:
+                    # Not when the Device tab asks (auto): it cannot show the picture from the browser
+                    self.post_message({"type": "camera_browser_only", "url": "" if data.get("auto") else agent.set_browser_camera(True)})
+                    return
+
                 def _start_cloud_cam() -> None:
                     try:
-                        creds = client.get_camera_credentials(pid)
-                        csess = agent.get_cloud_session()
-                        if creds.get("provider") == "aws_kvs" and csess is not None and csess.printer_id == pid:
-                            csess.start_camera()
+                        creds = agent.get_cloud_camera(pid)
                         self.post_message({
                             "type": "camera_stream_config",
                             "mode": "cloud_webrtc",

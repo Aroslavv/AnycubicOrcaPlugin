@@ -113,6 +113,12 @@ CLOUD_HOST = "cloud.anycubic.com"  # what OrcaSlicer gets as the "address" of a 
 _JS_DIR = pathlib.Path(__file__).resolve().parent / "_vendor" / "js"
 
 
+PRINT_STATUS_FIELDS = (
+    "device_name", "state", "job_name", "progress", "curr_layer", "total_layers", "remain_time",
+    "nozzle_temp", "target_nozzle_temp", "bed_temp", "target_bed_temp", "fan", "speed_mode",
+)
+
+
 class CameraSnapshotServer:
     """Lightweight loopback HTTP server serving the latest camera JPEG frame to OrcaSlicer's Device tab."""
 
@@ -126,6 +132,9 @@ class CameraSnapshotServer:
         self.preferred_port = int(port)
         self.bound_port = 0
         self.on_snapshot_poll = on_snapshot_poll
+        self.on_camera_request: Optional[Callable[[int], Dict[str, Any]]] = None
+        self.on_print_status: Optional[Callable[[int], Dict[str, Any]]] = None
+        self.browser_camera: int = 0  # Cloud printer whose camera the user's own browser may play, 0 = off
         self._lock = threading.Lock()
         self._latest_jpeg: bytes = _IDLE_CAMERA_JPEG
         self._last_frame_ts: float = 0.0
@@ -158,6 +167,22 @@ class CameraSnapshotServer:
         with self._lock:
             return self._latest_jpeg
 
+    def origin(self) -> str:
+        return f"http://{self.host}:{self.bound_port}"
+
+    def _camera_answer(self, question: str) -> Dict[str, Any]:
+        """For the player in the user's own browser: is the camera on, the print status, the access data when it starts."""
+        printer_id = self.browser_camera
+        answer: Dict[str, Any] = {"printer": printer_id}
+        if question == "state" and printer_id and self.on_print_status is not None:
+            answer["print"] = self.on_print_status(printer_id)
+        if question == "start" and printer_id and self.on_camera_request is not None:
+            try:
+                answer["creds"] = self.on_camera_request(printer_id)
+            except Exception as exc:
+                answer["error"] = str(exc) or type(exc).__name__
+        return answer
+
     def url(self) -> str:
         return f"http://{self.host}:{self.bound_port}/snapshot.jpg" if self.bound_port > 0 else ""
 
@@ -166,8 +191,9 @@ class CameraSnapshotServer:
             return self.bound_port
         parent = self
 
-        class _ReuseServer(http.server.HTTPServer):
+        class _ReuseServer(http.server.ThreadingHTTPServer):  # browsers also open connections they do not use
             allow_reuse_address = True
+            daemon_threads = True
 
         class _Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:
@@ -247,6 +273,18 @@ class CameraSnapshotServer:
                     self.send_response(204)
                     self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
+                    return
+                if path == "/camera" and self.headers.get("Origin") == parent.origin():  # not from other websites
+                    data = json.dumps(parent._camera_answer(body.decode("ascii", "replace").strip())).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    try:
+                        self.wfile.write(data)
+                    except Exception:
+                        pass
                     return
                 self.send_response(404)
                 self.end_headers()
@@ -387,7 +425,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.4.0"
+    AGENT_VERSION = "2.4.90"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -407,6 +445,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         self._snapshot_server: CameraSnapshotServer = CameraSnapshotServer(
             on_snapshot_poll=self._on_device_tab_snapshot_poll
         )
+        self._snapshot_server.on_camera_request = self.get_cloud_camera
+        self._snapshot_server.on_print_status = self.get_print_status
         self._session: Optional[AnycubicLanSession] = None
         self._lan_dev_id: str = ""  # the id OrcaSlicer uses for the printer of the LAN session
         self._cloud_session: Optional[AnycubicCloudSession] = None
@@ -723,6 +763,8 @@ class AnycubicPrinterAgent(PrinterAgentBase):
         with self._lock:
             self._selected_cloud_printer_id = pid
             self._selected_cloud_printer_name = name
+        if self._snapshot_server.browser_camera:
+            self._snapshot_server.browser_camera = pid
         for address in MODEL_ADDRESSES:
             if pid in self._cloud_printers_of_model(address):
                 self._printer_by_model[address] = pid
@@ -1148,6 +1190,37 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             return self._snapshot_server.url()
         except Exception:
             return ""
+
+    def get_cloud_camera(self, printer_id: int) -> Dict[str, Any]:
+        """Access data for the camera of a Cloud printer; also tells an older (AWS) camera to start."""
+        client = self.get_cloud_client()
+        if client is None:
+            raise AnycubicCloudError("Sign in to Anycubic Cloud first.")
+        creds = client.get_camera_credentials(printer_id)
+        session = self.get_cloud_session()
+        if creds.get("provider") == "aws_kvs" and session is not None and session.printer_id == printer_id:
+            session.start_camera()
+        return creds
+
+    def get_print_status(self, printer_id: int) -> Dict[str, Any]:
+        """What the camera page in the browser shows about the print. Empty while the printer is not connected."""
+        session = self.get_cloud_session()
+        if session is None or session.printer_id != printer_id:
+            return {}
+        status = session.public_telemetry()
+        return {name: status.get(name) for name in PRINT_STATUS_FIELDS} if status.get("connected") else {}
+
+    # Where OrcaSlicer's web view has no WebRTC (Linux), the user's own browser plays the Cloud camera, from Play to Stop.
+    # The address is always the same: OrcaSlicer on Linux remembers its permission only for one exact address.
+    def set_browser_camera(self, on: bool) -> str:
+        self._snapshot_server.browser_camera = int(self.get_cloud_state().get("printer_id") or 0) if on else 0
+        if not on:
+            return ""
+        self._snapshot_server.start()
+        return f"{self._snapshot_server.origin()}/player.html"
+
+    def open_camera_in_browser(self) -> None:
+        open_url_in_browser(self.set_browser_camera(True))
 
     def get_workbench_server_url(self) -> str:
         snap_url = self.get_snapshot_server_url()
