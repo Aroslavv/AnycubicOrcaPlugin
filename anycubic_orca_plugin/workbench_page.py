@@ -1340,7 +1340,7 @@ function renderTelemetry(t) {
   lastTelemetry = t;
   const isCloud = t.connection_mode === 'cloud';
   const pill = el('connPill');
-  pill.textContent = t.connected ? (isCloud ? (t.live ? 'Connected (Cloud, live)' : 'Connected (Cloud)') : 'Connected (LAN)') : (isCloud ? 'Offline (Cloud)' : 'Disconnected');
+  pill.textContent = t.connected ? (isCloud ? (t.live ? 'Connected (Cloud, live)' : 'Connected (Cloud)') : 'Connected (LAN)') : (isCloud ? (t.last_error ? 'No connection (Cloud)' : 'Printer offline (Cloud)') : 'Disconnected');
   pill.className = 'pill ' + (t.connected ? 'ok' : 'err');
   const titlePart = t.device_name && t.model && t.device_name !== t.model ? `${t.device_name} · ${t.model}` : (t.model || t.device_name || 'Anycubic');
   el('modelMeta').textContent = `${titlePart} (${t.ip || '-'}) ${t.firmware ? '· FW ' + t.firmware : ''}`;
@@ -1417,6 +1417,7 @@ function renderTelemetry(t) {
     if (units.includes(Number(prev)) && prev !== '') sel.value = prev;
   }
   if (printerChanged && cloudPrinters.length) renderCloudPrinters();
+  else showActivePrinterOnline();
   refreshControls();
 }
 
@@ -1482,18 +1483,35 @@ function copySlotReport() {
   copyText(JSON.stringify({ plugin: '@PLUGIN_VERSION@', mode: t.connection_mode === 'cloud' ? (t.live ? 'cloud live' : 'cloud') : 'lan', model: t.model || '', firmware: t.firmware || '', slots }, null, 2), 'Slot report copied.');
 }
 
+// "status" is 1 for printers that are off as well, so it counts only when the entry has nothing better.
+// The active printer is read every few seconds and is newer than the list.
+function cloudPrinterOnline(p) {
+  const t = lastTelemetry;
+  if (t.connection_mode === 'cloud' && String(t.device_id) === String(p.id || p.printer_id) && (t.connected || (t.model_id && !t.last_error))) return Boolean(t.connected);
+  const value = [p.device_status, p.online, p.status].find((v) => v !== undefined && v !== null);
+  return ['1', 'true'].includes(String(value).toLowerCase());
+}
+// Only the label: drawing the whole list again would swallow a click on it
+function showActivePrinterOnline() {
+  const p = cloudPrinters.find((x) => String(x.id || x.printer_id) === String(lastTelemetry.device_id));
+  const label = p && el(`cloudOnline${Number(p.id || p.printer_id)}`);
+  if (!label) return;
+  const online = cloudPrinterOnline(p);
+  label.textContent = online ? 'Online' : 'Offline';
+  label.className = 'pill ' + (online ? 'ok' : '');
+}
 function renderCloudPrinters() {
   el('cloudList').innerHTML = cloudPrinters.length
     ? cloudPrinters.map((p) => {
         const pid = Number(p.id || p.printer_id || 0);
         const pname = String(p.name || p.printer_name || p.device_name || 'Printer');
         const model = String(p.model || p.machine_name || '');
-        const online = Boolean(p.online || p.device_status === 1 || p.status === 1);
+        const online = cloudPrinterOnline(p);
         const active = pid > 0 && lastTelemetry.connection_mode === 'cloud' && String(lastTelemetry.device_id) === String(pid);
         return `<div class="file-item">
           <span><b>${escHtml(pname)}</b> (#${pid}) ${model ? '&middot; ' + escHtml(model) : ''}</span>
           <span class="row">
-            <span class="pill ${online ? 'ok' : ''}">${online ? 'Online' : 'Offline'}</span>
+            <span id="cloudOnline${pid}" class="pill ${online ? 'ok' : ''}">${online ? 'Online' : 'Offline'}</span>
             <button id="addProfile${pid}" title="Adds this printer to the printer list in Prepare as a separate profile. Existing profiles are not changed." onclick="addPrinterProfile(${pid})">${escHtml(profileNotes[pid] || 'Add to printer list')}</button>
             <button ${active ? 'disabled' : ''} onclick='selectCloudPrinter(${pid}, ${jsArg(pname)})'>${active ? 'Active' : 'Select'}</button>
           </span>

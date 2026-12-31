@@ -500,6 +500,7 @@ class AnycubicCloudClient:
         self.timeout = float(timeout)
         self.client_version = client_version
         self._properties: Dict[int, Tuple[Optional[Dict[str, Any]], float]] = {}
+        self._status_logged: Dict[Tuple[int, str], str] = {}
         self._properties_changed_until = 0.0
         self.api_version = api_version
         self.expired = False  # the server no longer accepts the saved sign-in
@@ -766,14 +767,25 @@ class AnycubicCloudClient:
 
     # --- Printer discovery & live status ---
 
+    def _log_status(self, printer_id: Any, source: str, fields: Any, **more: Any) -> None:
+        """Log what the Cloud says about a printer being on, whenever it changes."""
+        names = ("device_status", "device_state", "online", "status", "available", "is_printing", "reason")
+        found = {n: fields[n] for n in names if n in fields} if isinstance(fields, dict) else {}
+        text = str({**found, **more})[:300]
+        if self._status_logged.get((printer_id, source)) != text:
+            self._status_logged[(printer_id, source)] = text
+            cloud_log(f"Printer #{printer_id} status in {source}: {text}")
+
     def list_printers(self) -> List[Dict[str, Any]]:
         """List printers bound to the authenticated Anycubic Cloud account."""
         data = self.request("GET", "/work/printer/getPrinters")
-        if isinstance(data, list):
-            return data
         if isinstance(data, dict):
-            return data.get("printers") or data.get("list") or []
-        return []
+            data = data.get("printers") or data.get("list")
+        printers = data if isinstance(data, list) else []
+        for p in printers:
+            if isinstance(p, dict):
+                self._log_status(p.get("id"), "getPrinters", p)
+        return printers
 
     def get_email(self) -> str:
         data = self.request("GET", "/user/profile/userInfo")
@@ -910,6 +922,10 @@ class AnycubicCloudClient:
                             active_project = lst[0]
                 except AnycubicCloudError:
                     pass
+        properties = self.get_printer_properties(pid)
+        self._log_status(pid, "info", info, ace=len(multi_box) if isinstance(multi_box, list) else None)
+        self._log_status(pid, "printersStatus", printer_status)
+        self._log_status(pid, "properties", properties)
         return {
             "printer_id": pid,
             "info": info,
@@ -917,7 +933,7 @@ class AnycubicCloudClient:
             "active_project": active_project,
             "multi_color_box": multi_box,
             "external_shelves": external_shelves,
-            "properties": self.get_printer_properties(pid),
+            "properties": properties,
         }
 
     # --- File upload & remote print ---
@@ -1415,6 +1431,15 @@ def _first_num(sources: List[Dict[str, Any]], keys: tuple[str, ...], default: fl
 
 def _first_int(sources: List[Dict[str, Any]], keys: tuple[str, ...], default: int = 0) -> int:
     return int(round(_first_num(sources, keys, float(default))))
+
+
+def cloud_printer_online(printer: Dict[str, Any]) -> bool:
+    """Whether an entry of the Cloud printer list is switched on. "status" is 1 for printers that are off as well,
+    so it counts only when the entry has nothing better."""
+    for key in ("device_status", "online", "status"):
+        if printer.get(key) is not None:
+            return str(printer[key]).strip().lower() in ("1", "true")
+    return False
 
 
 def _first_str(sources: List[Dict[str, Any]], keys: tuple[str, ...], default: str = "") -> str:
@@ -2079,6 +2104,7 @@ class AnycubicCloudSession:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._connected_notified = False
+        self._offline_notified = False
         self._telemetry: Dict[str, Any] = {
             "connected": False,
             "connection_mode": "cloud",
@@ -2281,13 +2307,23 @@ class AnycubicCloudSession:
                 return normalize_cloud_telemetry(self.printer_id, detail, fallback_name=self.printer_name)
             self._detail = detail
             snap = self._store(detail)
-        if not self._connected_notified:
-            self._connected_notified = True
-            if self.on_connect_cb:
-                self.on_connect_cb(bool(snap.get("connected")), str(self.printer_id), "Connected via Anycubic Cloud")
+        if snap.get("connected"):
+            if not self._connected_notified:
+                self._connected_notified = True
+                if self.on_connect_cb:
+                    self.on_connect_cb(True, str(self.printer_id), "Connected via Anycubic Cloud")
+        else:
+            self._notify_offline("The printer is offline")  # it can still be switched on later
         if self.on_telemetry_cb:
             self.on_telemetry_cb(dict(snap))
         return snap
+
+    def _notify_offline(self, message: str) -> None:
+        if self._connected_notified or self._offline_notified:
+            return
+        self._offline_notified = True
+        if self.on_connect_cb:
+            self.on_connect_cb(False, str(self.printer_id), message)
 
     def refresh_async(self, delay: float = 0.0) -> None:
         """Poll once in the background (after a command or on user request)."""
@@ -2324,9 +2360,7 @@ class AnycubicCloudSession:
             except Exception as exc:
                 failures += 1
                 cloud_log(f"Cloud poll error (printer #{self.printer_id}): {exc}")
-                if failures == 1 and not self._connected_notified:
-                    if self.on_connect_cb:
-                        self.on_connect_cb(False, str(self.printer_id), str(exc))
+                self._notify_offline(str(exc))
                 # One lost request is normal; an expired sign-in or a lasting outage must not look connected
                 if failures == 3 or (failures == 1 and getattr(exc, "code", None) == AUTH_EXPIRED_CODE):
                     self._mark_unreachable(str(exc))

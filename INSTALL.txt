@@ -1,4 +1,4 @@
-Anycubic OrcaSlicer Plugin 2.4.0 - installation guide (Windows)
+Anycubic OrcaSlicer Plugin 2.4.1 - installation guide (Windows)
 ===============================================================
 
 Requirements: OrcaSlicer 2.5.3 or newer (with Python plugin support).
@@ -30,7 +30,11 @@ INSTALL
 What the installer does:
 - copies the plugin to %APPDATA%\OrcaSlicer\orca_plugins\
 - registers the acnext:// and acnextcn:// link handler in the registry (HKCU);
-  this is what makes the Anycubic Cloud sign-in work
+  this is what makes the Anycubic Cloud sign-in work. It uses the Python that
+  comes with OrcaSlicer. If the installer does not find OrcaSlicer (portable
+  version), it asks for the folder with orca-slicer.exe; you can also run:
+  Install-AnycubicPlugin.bat -OrcaProgramDir "D:\OrcaSlicer"
+  If you move OrcaSlicer to another folder, run the installer again.
 - installs the Anycubic printer profiles and enables printer agents in OrcaSlicer
 - asks once whether to use the corrected Anycubic filament settings (e.g. PETG at
   230 instead of 250 C) or OrcaSlicer's own; updates keep the answer. To change

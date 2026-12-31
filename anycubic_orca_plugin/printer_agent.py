@@ -70,6 +70,7 @@ from .cloud import (
     build_oauth_login_url,
     build_orca_get_version_payload,
     cloud_log,
+    cloud_printer_online,
     cloud_telemetry_to_orca_push_status,
     normalize_cloud_telemetry,
     open_url_in_browser,
@@ -387,7 +388,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
 
     AGENT_ID = "anycubic"
     AGENT_NAME = "Anycubic (LAN & Cloud)"
-    AGENT_VERSION = "2.4.0"
+    AGENT_VERSION = "2.4.1"
     AGENT_DESC = "Native Anycubic Kobra 4 / X / S1 / S1 Max / Kobra 3 LAN (SSDP+MQTT+ACE Pro) & Cloud agent"
 
     def __init__(self) -> None:
@@ -765,7 +766,7 @@ class AnycubicPrinterAgent(PrinterAgentBase):
             dev_name = raw_name if "(cloud)" in raw_name.lower() else f"{raw_name} (Cloud)"
             model_name = str(p.get("model") or p.get("machine_name") or raw_name)
             mid = str(p.get("machine_type") or p.get("model_id") or "")
-            online = bool(p.get("online") or p.get("device_status") == 1 or p.get("status") == 1)
+            online = cloud_printer_online(p)
             msg = {
                 "dev_id": str(pid),
                 "dev_name": dev_name,

@@ -39,6 +39,9 @@
 .PARAMETER OrcaDataDir
     OrcaSlicer data folder other than %APPDATA%\OrcaSlicer. With a custom folder
     the registry is left untouched (unless -RegistryRoot is given).
+.PARAMETER OrcaProgramDir
+    Folder with orca-slicer.exe. Needed only if the installer does not find it (e.g. a portable
+    OrcaSlicer). The sign-in bridge runs with the Python that OrcaSlicer 2.5+ has in its 'python' folder.
 .PARAMETER RegistryRoot
     Tests only: key used instead of HKEY_CURRENT_USER\Software.
 #>
@@ -52,12 +55,13 @@ param(
     [switch]$SkipUriHandler,
     [switch]$Force,
     [string]$OrcaDataDir = "",
+    [string]$OrcaProgramDir = "",
     [string]$RegistryRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-$PluginVersion = "2.4.0"
+$PluginVersion = "2.4.1"
 $PluginPrefix  = "anycubic_orca_plugin-"
 # For releases that change the meaning or format of a saved setting: set this to that release (e.g. "2.1.0")
 # and leave it there. Settings saved by older versions are then reset. New settings alone do not need it.
@@ -66,7 +70,7 @@ $WheelName     = "$PluginPrefix$PluginVersion-py3-none-any.whl"
 
 $ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $WheelSrc    = Join-Path $ScriptDir "dist\$WheelName"
-$BridgeSrc   = Join-Path $ScriptDir "anycubic_oauth_bridge.vbs"
+$BridgeSrc   = Join-Path $ScriptDir "anycubic_oauth_bridge.py"
 $ProfilesSrc = Join-Path $ScriptDir "profiles"
 $OrcaFilamentsSrc = Join-Path $ScriptDir "filaments_orca"
 
@@ -82,7 +86,8 @@ if ([string]::IsNullOrWhiteSpace($RegistryRoot)) {
 
 $PluginsRoot  = Join-Path $OrcaDataDir "orca_plugins"
 $PluginDir    = Join-Path $PluginsRoot $WheelName
-$BridgeDst    = Join-Path $PluginsRoot "anycubic_oauth_bridge.vbs"
+$BridgeDst    = Join-Path $PluginsRoot "anycubic_oauth_bridge.py"
+$LegacyBridge = Join-Path $PluginsRoot "anycubic_oauth_bridge.vbs"  # up to 2.4.0
 $PluginCfg    = Join-Path $PluginsRoot "config.json"
 $SystemDir    = Join-Path $OrcaDataDir "system"
 $OrcaConfPath = Join-Path $OrcaDataDir "OrcaSlicer.conf"
@@ -93,12 +98,12 @@ $FilamentChoiceFile = Join-Path $BackupDir "filaments.choice"
 $ProfileCache = Join-Path $SystemDir "Anycubic.opc"
 $LegacyJsonBak = Join-Path $SystemDir "Anycubic.json.bak_before_anycubic_plugin"
 
-# Registry keys. The 'PrevHandler_<scheme>' value is read by anycubic_oauth_bridge.vbs.
+# Registry keys. The 'PrevHandler_<scheme>' value is read by anycubic_oauth_bridge.py.
 $ClassesRoot   = "Registry::$RegistryRoot\Classes"
 $StateRoot     = "Registry::$RegistryRoot\AnycubicOrcaPlugin"
 $BackupKeyRoot = "$StateRoot\Backup"
 $Schemes       = @("acnext", "acnextcn")
-$BridgeMarker  = "anycubic_oauth_bridge.vbs"
+$BridgeMarker  = "anycubic_oauth_bridge."  # .py, or .vbs up to 2.4.0
 
 function Write-Ok($msg)   { Write-Host "[OK]   $msg" -ForegroundColor Green }
 function Write-Info($msg) { Write-Host "[INFO] $msg" -ForegroundColor Yellow }
@@ -153,9 +158,70 @@ function Backup-UriHandler([string]$Scheme) {
     }
 }
 
-function Register-UriHandler([string]$Scheme, [string]$BridgePath) {
-    $wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
-    $cmdValue = "`"$wscript`" //B //NoLogo `"$BridgePath`" `"%1`""
+function Get-BridgePython([string]$ProgramDir) {
+    # pythonw.exe has no console window
+    if ([string]::IsNullOrWhiteSpace($ProgramDir)) { return $null }
+    try { $exe = [System.IO.Path]::Combine($ProgramDir.Trim().Trim('"'), "python\pythonw.exe") } catch { return $null }
+    if (Test-Path -LiteralPath $exe -PathType Leaf) { return (Get-Item -LiteralPath $exe).FullName }
+    return $null
+}
+
+function Find-BridgePython {
+    if ($OrcaProgramDir) {
+        $exe = Get-BridgePython $OrcaProgramDir
+        if (-not $exe) { throw "No python\pythonw.exe in $OrcaProgramDir - give the folder with orca-slicer.exe (OrcaSlicer 2.5.3 or newer)" }
+        return $exe
+    }
+    $folders = @()
+    # The one used by the previous install
+    foreach ($s in $Schemes) {
+        $cmd = Get-RegValue "$ClassesRoot\$s\shell\open\command" ""
+        if ($cmd -match '^"([^"]+)\\python\\pythonw\.exe"') { $folders += $Matches[1] }
+    }
+    # Installed programs
+    foreach ($root in @("$RegistryRoot", "HKEY_LOCAL_MACHINE\Software", "HKEY_LOCAL_MACHINE\Software\WOW6432Node")) {
+        $key = "Registry::$root\Microsoft\Windows\CurrentVersion\Uninstall\OrcaSlicer"
+        $folders += Get-RegValue $key "InstallLocation"
+        if ("$(Get-RegValue $key 'UninstallString')" -match '^"?(.+)\\[^\\]+\.exe') { $folders += $Matches[1] }
+    }
+    foreach ($base in @($env:ProgramW6432, $env:ProgramFiles)) {
+        if ($base) { $folders += "$base\OrcaSlicer" }
+    }
+    if ($env:LOCALAPPDATA) { $folders += "$env:LOCALAPPDATA\Programs\OrcaSlicer" }
+    foreach ($f in $folders) {
+        $exe = Get-BridgePython $f
+        if ($exe) { return $exe }
+    }
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { return $null }
+    Write-Host ""
+    Write-Host "OrcaSlicer 2.5+ was not found (a portable version?). Its folder is needed for the Anycubic Cloud sign-in."
+    while ($true) {
+        try { $answer = Read-Host "Folder with orca-slicer.exe (Enter = install without Cloud sign-in)" } catch { return $null }
+        if ([string]::IsNullOrWhiteSpace($answer)) { return $null }
+        $exe = Get-BridgePython $answer
+        if ($exe) { return $exe }
+        Write-Info "There is no python\pythonw.exe in that folder"
+    }
+}
+
+function Install-UriBridge([string]$Python) {
+    if (-not $Python) {
+        # A handler of an older version would point to a file that no longer exists
+        foreach ($s in $Schemes) { if (Test-OurHandler $s) { Restore-UriHandler $s } }
+        Write-Info "OrcaSlicer 2.5+ was not found, so the Anycubic Cloud sign-in will not work (LAN works)."
+        Write-Info "To enable it run: Install-AnycubicPlugin.bat -OrcaProgramDir `"<folder with orca-slicer.exe>`""
+        return
+    }
+    foreach ($s in $Schemes) {
+        Backup-UriHandler $s
+        Register-UriHandler $s $Python $BridgeDst
+    }
+    Write-Ok "Registered Anycubic Cloud sign-in bridge (acnext:// -> OrcaSlicer)"
+}
+
+function Register-UriHandler([string]$Scheme, [string]$Python, [string]$BridgePath) {
+    # -I: ignore Python settings and modules from the user's environment
+    $cmdValue = "`"$Python`" -I `"$BridgePath`" `"%1`""
     $baseKey = "$ClassesRoot\$Scheme"
     $cmdKey  = "$baseKey\shell\open\command"
     Initialize-RegKey $cmdKey
@@ -247,6 +313,7 @@ function Invoke-RestoreBackup {
     $beforePlugin = [bool]$backup
     if (-not $backup) { $backup = Get-FullBackups "before-update" | Select-Object -Last 1 }
     if (-not $backup) { throw "No backup found in: $FullBackupRoot" }
+    if ($ManageRegistry -and -not $beforePlugin) { $bridgePython = Find-BridgePython }
 
     if (Test-Path -LiteralPath $OrcaDataDir) {
         $kept = New-FullBackupPath "before-restore"
@@ -262,6 +329,11 @@ function Invoke-RestoreBackup {
         }
         Write-Host "`nOrcaSlicer is back in the state from before the plugin was installed." -ForegroundColor Green
     } else {
+        if ($ManageRegistry) {
+            # The restored folder can hold the bridge of an older version
+            Copy-Item -Force -LiteralPath $BridgeSrc -Destination $BridgeDst
+            Install-UriBridge $bridgePython
+        }
         Write-Host "`nOrcaSlicer is back in the state from before the last plugin update (the plugin is still installed)." -ForegroundColor Green
     }
 }
@@ -517,7 +589,9 @@ function Invoke-Uninstall {
         Write-Ok "Removed plugin: $($d.FullName)"
     }
     if (-not $dirs) { Write-Info "Plugin was not installed in: $PluginsRoot" }
-    if (Test-Path -LiteralPath $BridgeDst) { Remove-Item -Force -LiteralPath $BridgeDst }
+    foreach ($f in @($BridgeDst, $LegacyBridge)) {
+        if (Test-Path -LiteralPath $f) { Remove-Item -Force -LiteralPath $f }
+    }
     Remove-PluginConfigEntries
 
     if ($ManageRegistry) {
@@ -543,6 +617,7 @@ function Invoke-Install {
     Assert-OrcaNotRunning
     $withProfiles = -not $SkipProfiles -and (Test-Path -LiteralPath (Join-Path $ProfilesSrc "Anycubic.json"))
     if ($withProfiles) { $filamentChoice = Get-FilamentChoice }
+    if ($ManageRegistry) { $bridgePython = Find-BridgePython }
     if (-not $SkipBackup) { Backup-DataFolder }
 
     # Permissions granted earlier (also to an older version) are kept.
@@ -584,11 +659,8 @@ function Invoke-Install {
 
     Copy-Item -Force -LiteralPath $BridgeSrc -Destination $BridgeDst
     if ($ManageRegistry) {
-        foreach ($s in $Schemes) {
-            Backup-UriHandler $s
-            Register-UriHandler $s $BridgeDst
-        }
-        Write-Ok "Registered Anycubic Cloud sign-in bridge (acnext:// -> OrcaSlicer)"
+        Install-UriBridge $bridgePython
+        if (Test-Path -LiteralPath $LegacyBridge) { Remove-Item -Force -LiteralPath $LegacyBridge }
     }
 
     Update-OrcaConf

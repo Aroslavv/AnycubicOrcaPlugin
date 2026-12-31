@@ -34,7 +34,7 @@ The `Device` tab now connects to your printer by itself, and you can print from 
 4. **Anycubic profile pack** (`profiles/`) bound to `"printer_agent": "anycubic"`, including Kobra 3 V2 and Kobra 3 Max V2. Many temperatures, fan speeds and other values are corrected: see [PROFILE-CHANGES.md](PROFILE-CHANGES.md).
 
 ## Anycubic Cloud sign-in
-Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` (Windows: `HKCU\Software\Classes` and [`anycubic_oauth_bridge.vbs`](anycubic_oauth_bridge.vbs); Linux: `~/.config/mimeapps.list` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py); macOS: Launch Services `Anycubic Sign-In for OrcaSlicer.app` and [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py)), which passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
+Sign-in works only through the browser ("Sign In with Browser"). After you sign in, Anycubic redirects to an `acnext://login?code=...` link. The installer registers a handler for `acnext://` and `acnextcn://` (Windows: `HKCU\Software\Classes`; Linux: `~/.config/mimeapps.list`; macOS: Launch Services `Anycubic Sign-In for OrcaSlicer.app`) that runs [`anycubic_oauth_bridge.py`](anycubic_oauth_bridge.py), on Windows with the Python that comes with OrcaSlicer (`python\pythonw.exe`). It passes the code to the plugin (`127.0.0.1:18923`). Other links go to the previously registered program (e.g. AnycubicSlicer Next).
 
 If you refuse a permission OrcaSlicer asks for, the plugin tries again only a few times and then waits until you use it again (for example `Connect` or `Scan LAN`).
 
@@ -60,7 +60,9 @@ On the first run the installer makes a backup:
 
 Reinstalling (including updates) never overwrites an existing backup and keeps the plugin settings, including the Cloud sign-in. Uninstalling restores the backup, deletes it, and removes the plugin's entries from `orca_plugins\config.json` (including the Cloud session). A registry key changed in the meantime by another program is left untouched.
 
-`Install-AnycubicPlugin.ps1` options: `-Uninstall`, `-RestoreBackup`, `-SkipBackup`, `-Filaments Anycubic|Orca` (corrected Anycubic filament values or OrcaSlicer's own; without it the installer asks once and remembers the answer), `-ResetSettings` (install with empty plugin settings; also works with the `.bat`), `-SkipProfiles`, `-SkipUriHandler`, `-Force` (skip the "OrcaSlicer is running" check), `-OrcaDataDir <folder>`.
+`Install-AnycubicPlugin.ps1` options: `-Uninstall`, `-RestoreBackup`, `-SkipBackup`, `-Filaments Anycubic|Orca` (corrected Anycubic filament values or OrcaSlicer's own; without it the installer asks once and remembers the answer), `-ResetSettings` (install with empty plugin settings; also works with the `.bat`), `-SkipProfiles`, `-SkipUriHandler`, `-Force` (skip the "OrcaSlicer is running" check), `-OrcaDataDir <folder>`, `-OrcaProgramDir <folder>` (folder with `orca-slicer.exe`).
+
+The Cloud sign-in needs the folder of the OrcaSlicer program. If the installer does not find it (portable version), it asks for it. After moving OrcaSlicer to another folder run the installer again.
 
 The `.whl` alone can also be installed from OrcaSlicer's plugin manager, but then Cloud sign-in does not work (the `acnext://` handler is not registered).
 
