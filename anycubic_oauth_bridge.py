@@ -1,33 +1,67 @@
 #!/usr/bin/env python3
-"""Linux and macOS URI bridge for acnext:// and acnextcn:// OAuth callbacks (see anycubic_oauth_bridge.vbs).
+"""URI bridge for acnext:// and acnextcn:// OAuth callbacks (Windows, Linux and macOS).
 
 Login links go to OrcaSlicer when the Anycubic plugin is waiting on 127.0.0.1:18923.
 Everything else goes to the program that handled the link before the plugin was installed.
 """
 
+import http.client
 import json
 import os
 import pathlib
 import shutil
 import subprocess
 import sys
-import urllib.request
 
-CALLBACK_URL = "http://127.0.0.1:18923/callback"
+CALLBACK_ADDRESS = ("127.0.0.1", 18923)
+WINDOWS_STATE_KEY = r"Software\AnycubicOrcaPlugin"  # written by Install-AnycubicPlugin.ps1
 
 
 def deliver_to_orca(url: str) -> bool:
-    req = urllib.request.Request(CALLBACK_URL, data=url.encode("utf-8"),
-                                 headers={"Content-Type": "text/plain; charset=utf-8"})
+    # Windows needs 2 seconds to report a closed port, so the connection itself gets a short limit
+    conn = http.client.HTTPConnection(*CALLBACK_ADDRESS, timeout=0.6)
     try:
-        # No proxy: the plugin listens on this computer
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=3) as res:
-            return res.status == 200
-    except (OSError, ValueError):
+        conn.connect()
+        conn.sock.settimeout(3)
+        conn.request("POST", "/callback", url.encode("utf-8"), {"Content-Type": "text/plain; charset=utf-8"})
+        return conn.getresponse().status == 200
+    except (OSError, http.client.HTTPException):
         return False
+    finally:
+        conn.close()
+
+
+def forward_windows(scheme: str, url: str) -> None:
+    import winreg
+
+    # The user's handler from before the plugin was installed, else the one installed for all users
+    for root, key, name in (
+        (winreg.HKEY_CURRENT_USER, WINDOWS_STATE_KEY, f"PrevHandler_{scheme}"),
+        (winreg.HKEY_LOCAL_MACHINE, rf"Software\Classes\{scheme}\shell\open\command", ""),
+    ):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                command = str(winreg.QueryValueEx(k, name)[0] or "")
+        except OSError:
+            continue
+        if not command:
+            continue
+        if "anycubic_oauth_bridge." in command.lower():
+            return
+        command = winreg.ExpandEnvironmentStrings(command)
+        url = url.replace('"', "%22")  # must not end the quoted argument
+        command = command.replace("%1", url) if "%1" in command else f'{command} "{url}"'
+        try:
+            subprocess.Popen(command)
+        except OSError:
+            pass
+        return
 
 
 def forward(scheme: str, url: str) -> None:
+    if sys.platform == "win32":
+        forward_windows(scheme, url)
+        return
     try:
         state = json.loads(pathlib.Path(__file__).with_name("handlers.json").read_text(encoding="utf-8"))
         target = state[scheme]["forward"]

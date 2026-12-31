@@ -12,12 +12,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.4.90-py3-none-any.whl"
+WHEEL_PATH = ROOT / "dist" / "anycubic_orca_plugin-2.4.91-py3-none-any.whl"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -135,7 +136,7 @@ class TestWheelFormatMatchesPluginFsUtils(unittest.TestCase):
 
             meta = zf.read(f"{di}/METADATA").decode("utf-8")
             self.assertIn("Name: anycubic-orca-plugin", meta)
-            self.assertIn("Version: 2.4.90", meta)
+            self.assertIn("Version: 2.4.91", meta)
 
             wheel = zf.read(f"{di}/WHEEL").decode("utf-8")
             self.assertIn("Wheel-Version: 1.0", wheel)
@@ -476,7 +477,7 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             pkg = pathlib.Path(td) / "pkg"
             (pkg / "dist").mkdir(parents=True)
-            for rel in (f"dist/{WHEEL_PATH.name}", "anycubic_oauth_bridge.vbs"):
+            for rel in (f"dist/{WHEEL_PATH.name}", "anycubic_oauth_bridge.py"):
                 (pkg / rel).write_bytes((ROOT / rel).read_bytes())
             script = (ROOT / "Install-AnycubicPlugin.ps1").read_text(encoding="utf-8")
             line = '$ResetSettingsOlderThan = ""'
@@ -598,11 +599,33 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
                     {"plugin_key": "other_plugin-1.0", "capability": "Other", "cap_config": {"a": [1]}},
                 ]}), encoding="utf-8")
 
-                for _ in range(3):
+                # The sign-in bridge runs with the Python of OrcaSlicer, found through its uninstall entry
+                program = pathlib.Path(td) / "Orca Slicer program"
+                pythonw = program / "python" / "pythonw.exe"
+                pythonw.parent.mkdir(parents=True)
+                pythonw.touch()
+                uninstall = test_root + r"\Microsoft\Windows\CurrentVersion\Uninstall\OrcaSlicer"
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall) as k:
+                    winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ, f'"{program}\\Uninstall.exe"')
+
+                for i in range(3):
+                    if i == 1:  # as left by version 2.4.0 or older
+                        for scheme in ("acnext", "acnextcn"):
+                            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, classes + "\\" + scheme + r"\shell\open\command") as k:
+                                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"wscript.exe" "{plugins}\\anycubic_oauth_bridge.vbs" "%1"')
+                        (plugins / "anycubic_oauth_bridge.vbs").touch()
                     r = self._run_installer("-OrcaDataDir", str(fake_orca), "-SkipProfiles", "-RegistryRoot", reg_root)
                     self.assertEqual(r.returncode, 0, f"Install failed: {r.stdout}\n{r.stderr}")
+                    bridge = plugins / "anycubic_oauth_bridge.py"
+                    self.assertTrue(bridge.is_file())
+                    self.assertFalse((plugins / "anycubic_oauth_bridge.vbs").exists())
                     for scheme in ("acnext", "acnextcn"):
-                        self.assertIn("anycubic_oauth_bridge.vbs", read_cmd(scheme) or "")
+                        self.assertEqual(read_cmd(scheme), f'"{pythonw.resolve()}" -I "{bridge}" "%1"')
+
+                r = self._run_installer("-OrcaDataDir", str(fake_orca), "-SkipProfiles", "-RegistryRoot", reg_root,
+                                        "-OrcaProgramDir", td)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("pythonw.exe", r.stdout)
 
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, test_root + r"\AnycubicOrcaPlugin") as k:
                     self.assertEqual(winreg.QueryValueEx(k, "PrevHandler_acnext")[0], '"C:\\Original\\App.exe" "%1"')
@@ -630,6 +653,75 @@ class TestProtocolAndAgentLogic(unittest.TestCase):
                 self.assertEqual(read_cmd("acnext"), '"C:\\Original\\App.exe" "%1"')
         finally:
             delete_tree(test_root)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows registry")
+    def test_windows_bridge_forwards_other_links(self):
+        import winreg
+
+        key = r"Software\AnycubicOrcaPluginBridgeTest"
+        source = (ROOT / "anycubic_oauth_bridge.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count(r'r"Software\AnycubicOrcaPlugin"'), 1)
+        with tempfile.TemporaryDirectory() as td:
+            bridge = pathlib.Path(td) / "anycubic_oauth_bridge.py"
+            bridge.write_text(source.replace(r'r"Software\AnycubicOrcaPlugin"', f'r"{key}"'), encoding="utf-8")
+            out = pathlib.Path(td) / "out.json"
+            helper = pathlib.Path(td) / "previous handler.py"
+            helper.write_text("import json, os, sys\n"
+                              f"open({str(out) + '.tmp'!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+                              f"os.replace({str(out) + '.tmp'!r}, {str(out)!r})\n", encoding="utf-8")
+            try:
+                for placeholder in (' "%1"', ""):
+                    with self.subTest(placeholder=placeholder):
+                        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                            winreg.SetValueEx(k, "PrevHandler_acnext", 0, winreg.REG_SZ,
+                                              f'"{sys.executable}" "{helper}"{placeholder}')
+                        # A quote in the link must not add arguments; %PATH% must not be expanded
+                        subprocess.run([sys.executable, "-I", str(bridge), 'acnext://open?a=%PATH%&b=" --x "'],
+                                       check=True, timeout=20)
+                        deadline = time.monotonic() + 15
+                        while not out.exists() and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                        self.assertEqual(json.loads(out.read_text()), ["acnext://open?a=%PATH%&b=%22 --x %22"])
+                        out.unlink()
+            finally:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+
+    def test_cloud_list_does_not_show_a_switched_off_printer_as_online(self):
+        from anycubic_orca_plugin.cloud import cloud_printer_online
+        from anycubic_orca_plugin.workbench_page import WORKBENCH_HTML
+
+        cases = [({"status": 1, "device_status": 2}, False), ({"status": 1, "device_status": 1}, True),
+                 ({"online": True}, True), ({"online": False, "status": 1}, False), ({"status": 1}, True), ({}, False)]
+        for printer, online in cases:
+            with self.subTest(printer=printer):
+                self.assertEqual(cloud_printer_online(printer), online)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("the page script needs node")
+        start = WORKBENCH_HTML.index("function cloudPrinterOnline(p)")
+        source = WORKBENCH_HTML[start:WORKBENCH_HTML.index("// Only the label", start)]
+        listed = {"id": 7, "status": 1, "device_status": 1}
+        active = {"connection_mode": "cloud", "device_id": "7", "model_id": "20025"}
+        page = [[{}, p, online] for p, online in cases] + [
+            [{**active, "connected": False}, listed, False],  # the list is older than the telemetry
+            [{**active, "connected": True}, {**listed, "device_status": 2}, True],
+            [{**active, "connected": False, "last_error": "timeout"}, listed, True],
+            [{**active, "device_id": "8", "connected": False}, listed, True],
+        ]
+        script = (f"let lastTelemetry; {source}; console.log(JSON.stringify({json.dumps(page)}"
+                  ".map(([t, p]) => { lastTelemetry = t; return cloudPrinterOnline(p); })))")
+        res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(json.loads(res.stdout), [online for _, _, online in page])
+
+    def test_printer_switched_on_later_is_reported_as_connected(self):
+        from anycubic_orca_plugin.cloud import AnycubicCloudSession
+
+        client, calls = mock.Mock(), []
+        session = AnycubicCloudSession(client=client, printer_id=7, on_connect_cb=lambda ok, _id, _msg: calls.append(ok))
+        for device_status in (2, 2, 1, 1):
+            client.get_printer_detail.return_value = {"info": {"id": 7, "device_status": device_status}}
+            session.poll_once()
+        self.assertEqual(calls, [False, True])
 
     def test_workbench_tab_has_an_icon(self):
         # OrcaSlicer hides tab labels in a narrow window; a tab without an icon would be invisible

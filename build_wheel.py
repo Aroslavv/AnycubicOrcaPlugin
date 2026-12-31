@@ -86,7 +86,6 @@ RELEASE_FILES = (
     "Uninstall-AnycubicPlugin.bat",
     "Restore-OrcaSlicerBackup.bat",
     "Install-AnycubicPlugin.ps1",
-    "anycubic_oauth_bridge.vbs",
     "INSTALL.txt",
     "install-linux.sh",
     "install_linux.py",
